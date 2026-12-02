@@ -1,2 +1,3 @@
 include *.md
 recursive-include panphon/data *
+exclude panphon/data/phoible_ipa_all.csv

@@ -49,3 +49,6 @@ include = ["panphon*"]
 
 [tool.setuptools.package-data]
 panphon = ["data/*.csv", "data/*.yml"]
+
+[tool.setuptools.exclude-package-data]
+panphon = ["data/phoible_ipa_all.csv"]

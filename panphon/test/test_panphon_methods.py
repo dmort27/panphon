@@ -2,8 +2,9 @@
 
 import unittest
 import panphon._panphon as panphon
+from panphon.feature_systems import get_feature_system
 
-dim = 24
+dim = len(get_feature_system('panphon').feature_names())
 
 
 class TestFeatureTableAPI(unittest.TestCase):
@@ -12,10 +13,7 @@ class TestFeatureTableAPI(unittest.TestCase):
         self.ft = panphon.FeatureTable()
 
     def test_fts(self):
-        self.assertEqual(len(self.ft.fts('u')), 24)
-
-    # def test_seg_fts(self):
-    #     self.assertEqual(len(self.ft.seg_fts('p')), 24)
+        self.assertEqual(len(self.ft.fts('u')), dim)
 
     def test_match(self):
         self.assertTrue(self.ft.match(self.ft.fts('u'), self.ft.fts('u')))
@@ -76,7 +74,7 @@ class TestFeatureTableAPI(unittest.TestCase):
         pass
 
     def test_segment_to_vector(self):
-        self.assertEqual(len(self.ft.segment_to_vector('p')), 24)
+        self.assertEqual(len(self.ft.segment_to_vector('p')), dim)
 
     def test_word_to_vector_list(self):
         self.assertEqual(len(self.ft.word_to_vector_list('pup')), 3)
