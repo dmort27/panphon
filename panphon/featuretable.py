@@ -13,7 +13,7 @@ import regex as re
 
 from . import xsampa
 from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
-from .segment import Segment
+from .segment import Segment, parse_feature_string
 
 
 class SegmentSorter:
@@ -560,10 +560,9 @@ class FeatureTable(object):
         Returns:
            Pattern: regular expression pattern equivalent to `pat`
         """
-        s2n = {"-": -1, "0": 0, "+": 1}
         seg_res = []
         for mat in re.findall(r"\[[^]]+\]+", pat):
-            ft_mask = {k: s2n[v] for (v, k) in re.findall(r"([+-])(\w+)", mat)}
+            ft_mask = parse_feature_string(mat, self.names)
             segs = self.all_segs_matching_fts(ft_mask)
             seg_res.append("({})".format("|".join(segs)))
         regexp = "".join(seg_res)

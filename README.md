@@ -36,7 +36,7 @@ Note that a new API using faster, more rational, data structures (see the `Segme
 >>> import panphon
 >>> ft = panphon.FeatureTable()
 >>> ft.word_fts(u'swit')
-[<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long]>, <Segment [-syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, -ant, -cor, 0distr, +lab, +hi, -lo, +back, +round, -velaric, 0tense, -long]>, <Segment [+syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, 0ant, -cor, 0distr, -lab, +hi, -lo, -back, -round, -velaric, +tense, -long]>, <Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long]>]
+[<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, +strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long, 0hitone, 0hireg]>, <Segment [-syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, -ant, -cor, 0distr, +lab, +hi, -lo, +back, +round, -velaric, 0tense, -long, 0hitone, 0hireg]>, <Segment [+syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, 0ant, -cor, 0distr, -lab, +hi, -lo, -back, -round, -velaric, +tense, -long, 0hitone, 0hireg]>, <Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long, 0hitone, 0hireg]>]
 >>> ft.word_fts(u'swit')[0].match({'cor': 1})
 True
 >>> ft.word_fts(u'swit')[0] >= {'cor': 1}
@@ -44,7 +44,7 @@ True
 >>> ft.word_fts(u'swit')[1] >= {'cor': 1}
 False
 >>> ft.word_to_vector_list(u'sauɹ', numeric=False)
-[[u'-', u'-', u'+', u'+', u'-', u'-', u'-', u'0', u'-', u'-', u'-', u'+', u'+', u'-', u'-', u'-', u'-', u'-', u'-', u'-', u'0', u'-'], [u'+', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'0', u'-', u'0', u'-', u'-', u'+', u'+', u'-', u'-', u'+', u'-'], [u'+', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'0', u'-', u'0', u'+', u'+', u'-', u'+', u'+', u'-', u'+', u'-'], [u'-', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'+', u'+', u'-', u'-', u'+', u'-', u'+', u'+', u'-', u'0', u'-']]
+[['-', '-', '+', '+', '-', '-', '-', '+', '-', '-', '-', '+', '+', '-', '-', '-', '-', '-', '-', '-', '0', '-', '0', '0'], ['+', '+', '-', '+', '-', '-', '-', '0', '+', '-', '-', '0', '-', '0', '-', '-', '+', '-', '-', '-', '+', '-', '0', '0'], ['+', '+', '-', '+', '-', '-', '-', '0', '+', '-', '-', '0', '-', '0', '+', '+', '-', '+', '+', '-', '+', '-', '0', '0'], ['-', '+', '-', '+', '-', '-', '-', '0', '+', '-', '-', '+', '+', '-', '-', '+', '-', '+', '+', '-', '0', '-', '0', '0']]
 ```
 
 ## Feature Systems
@@ -129,7 +129,7 @@ There are two main ways to construct a `Segment` object:
 <Segment [-syl, -son, +cont]>
 ```
 
-In both cases, the first argument passed to the constructor is a list of feature names. This specifies what features a segment has as well as their canonical ordering (used, for example, when a feature vector for a segment is returned as a list). The second argument is a dictionary of feature name-feature value pairs. The feature values are integers from the set {-1, 0 1} (equivalent to {-, 0, +}). This dictionary can be omitted if the keyword argument `ftstr` is included. This string is scanned for sequences of (-|0|+)(\w+), which are interpreted as name-value (really value-name) pairs.
+In both cases, the first argument passed to the constructor is a list of feature names. This specifies what features a segment has as well as their canonical ordering (used, for example, when a feature vector for a segment is returned as a list). The second argument is a dictionary of feature name-feature value pairs. The feature values are integers from the set {-1, 0 1} (equivalent to {-, 0, +}). This dictionary can be omitted if the keyword argument `ftstr` is included. This string consists of value-name pairs such as `+son` (a value from {-, 0, +} immediately followed by a feature name), optionally separated by whitespace, commas, or semicolons and enclosed in square brackets. Malformed strings and feature names not in the list of feature names raise a `ValueError`. The same syntax is accepted everywhere PanPhon parses feature specifications (it is implemented by `panphon.segment.parse_feature_string`).
 
 #### Basic querying and updating
 

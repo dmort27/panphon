@@ -8,9 +8,11 @@ class TestFeature(unittest.TestCase):
         self.feature_vectors = panphonvec.get_features()
 
     def test_feature_vectors(self):
-        # Test that phoneme 'a' has 24 features
         idx = self.feature_vectors.phoneme_to_index["a"]
-        self.assertEqual(len(self.feature_vectors.feature_matrix[idx]), 24)
+        self.assertEqual(
+            len(self.feature_vectors.feature_matrix[idx]),
+            len(self.feature_vectors.feature_names),
+        )
 
     def test_phonemes1(self):
         # Test that 't' and 'p' have different feature vectors

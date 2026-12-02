@@ -2,8 +2,9 @@
 
 import unittest
 from panphon import permissive
+from panphon.feature_systems import get_feature_system
 
-dim = 24
+dim = len(get_feature_system('panphon').feature_names())
 
 
 class TestFeatureTableAPI(unittest.TestCase):
@@ -13,9 +14,6 @@ class TestFeatureTableAPI(unittest.TestCase):
 
     def test_fts(self):
         self.assertEqual(len(self.ft.fts('u')), dim)
-
-    # def test_seg_fts(self):
-    #     self.assertEqual(len(self.ft.seg_fts('p')), 24)
 
     def test_match(self):
         self.assertTrue(self.ft.match(self.ft.fts('u'), self.ft.fts('u')))

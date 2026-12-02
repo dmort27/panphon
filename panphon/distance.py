@@ -5,11 +5,16 @@ from typing import Callable, Any, Dict
 
 import editdistance
 import numpy as np
-import regex as re
 import yaml
 
 from . import _panphon, featuretable, permissive, xsampa
-from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
+from .feature_systems import (
+    DEFAULT_SYSTEM,
+    FeatureSystem,
+    resolve_system,
+    validate_feature_names,
+)
+from .segment import parse_feature_string
 
 
 def zerodiviszero(f: Callable) -> Callable:
@@ -33,11 +38,8 @@ def xsampaopt(f: Callable) -> Callable:
 
 
 def ftstr2dict(ftstr: str) -> Dict[str, int]:
-    fts = {}
-    for m in re.finditer(r'([-0+])(\w+)', ftstr):
-        v, k = m.groups()
-        fts[k] = {'-': -1, '0': 0, '+': 1}[v]
-    return fts
+    """Parse a feature string such as '[+son -syl]'; see `parse_feature_string`."""
+    return parse_feature_string(ftstr)
 
 
 class Distance(object):
@@ -109,13 +111,12 @@ class Distance(object):
             dolgo_prime = yaml.load(f.read(), Loader=yaml.FullLoader)
             for rule in dolgo_prime:
                 rules.append((ftstr2dict(rule['def']), rule['label']))
-        unknown = sorted({ft for (mask, _) in rules for ft in mask} - set(self.fm.names))
-        if unknown:
-            raise ValueError(
-                f"Dolgopolsky prime classes are not defined for the "
-                f"'{self.fm.system.name}' feature system (unknown features: "
-                f"{', '.join(unknown)})."
-            )
+        validate_feature_names(
+            (ft for (mask, _) in rules for ft in mask),
+            self.fm.names,
+            f"Dolgopolsky prime classes ({filename}), with the "
+            f"'{self.fm.system.name}' feature system,",
+        )
         return rules
 
     def map_to_dolgo_prime(self, s):

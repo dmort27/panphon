@@ -14,6 +14,7 @@ afterwards.
 
 from __future__ import annotations
 
+import csv
 import io
 import logging
 import os
@@ -22,7 +23,7 @@ import unicodedata
 import urllib.request
 import warnings
 import zipfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -129,6 +130,15 @@ class FeatureSystem:
         validate_table(table, self.name)
         return table
 
+    def feature_names(self) -> list[str]:
+        """Return the feature names, reading only the segment table's header.
+
+        Returns:
+            list[str]: the columns of the segment table after ``ipa``.
+        """
+        with open(self.ensure_table(), encoding="utf-8", newline="") as f:
+            return next(csv.reader(f))[1:]
+
     def read_weights(self, names: Sequence[str]) -> list[float]:
         """Return the weight of each feature in `names`, in the same order.
 
@@ -183,6 +193,24 @@ def validate_table(table: pd.DataFrame, system_name: str) -> None:
             f"Invalid value {table.iat[row, col + 1]!r} for feature "
             f"'{features[col]}' of segment {table.iat[row, 0]!r} in '{system_name}'."
         )
+
+
+def validate_feature_names(
+    used: Iterable[str], names: Collection[str], source: str
+) -> None:
+    """Check that every feature name in `used` is one of `names`.
+
+    Args:
+        used (Iterable[str]): feature names referenced by `source`.
+        names (Collection[str]): feature names of the feature system.
+        source (str): description of where `used` comes from (for messages).
+
+    Raises:
+        ValueError: if a name in `used` is not in `names`.
+    """
+    unknown = sorted(set(used) - set(names))
+    if unknown:
+        raise ValueError(f"{source} uses unknown feature(s): {', '.join(unknown)}.")
 
 
 def _write_csv_atomically(table: pd.DataFrame, path: Path) -> None:
