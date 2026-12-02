@@ -1,36 +1,28 @@
 # -*- coding: utf-8 -*-
 
 import collections
-import os.path
 import csv
-from typing_extensions import Set
 import unicodedata
 from functools import reduce
 from importlib.resources import files
-from typing import Any, List, Dict, Tuple
+from typing import List, Dict, Tuple
 
 import numpy
 import pandas as pd
 import regex as re
 
 from . import xsampa
-from .segment import Segment
-
-feature_sets = {
-    "spe+": (
-        os.path.join("data", "ipa_all.csv"),
-        os.path.join("data", "feature_weights.csv"),
-    )
-}
+from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
+from .segment import Segment, parse_feature_string
 
 
 class SegmentSorter:
-    def __init__(self, segments: List[Any]) -> None:
+    def __init__(self, segments: List[Tuple[str, Segment]]) -> None:
         self._segments = segments
         self._sorted = False
 
     @property
-    def segments(self) -> List[Any]:
+    def segments(self) -> List[Tuple[str, Segment]]:
         if not self._sorted:
             self.sort_segments()
         return self._segments
@@ -40,34 +32,8 @@ class SegmentSorter:
         self._sorted = True
 
     @staticmethod
-    def segment_key(segment_tuple: Tuple[str, Dict[str, Any]]) -> Tuple[Any, ...]:
-        segment_data = segment_tuple[1]
-        return (
-            segment_data["syl"],
-            segment_data["son"],
-            segment_data["cons"],
-            segment_data["cont"],
-            segment_data["delrel"],
-            segment_data["lat"],
-            segment_data["nas"],
-            segment_data["strid"],
-            segment_data["voi"],
-            segment_data["sg"],
-            segment_data["cg"],
-            segment_data["ant"],
-            segment_data["cor"],
-            segment_data["distr"],
-            segment_data["lab"],
-            segment_data["hi"],
-            segment_data["lo"],
-            segment_data["back"],
-            segment_data["round"],
-            segment_data["velaric"],
-            segment_data["tense"],
-            segment_data["long"],
-            segment_data["hitone"],
-            segment_data["hireg"],
-        )
+    def segment_key(segment_tuple: Tuple[str, Segment]) -> Tuple[int, ...]:
+        return tuple(segment_tuple[1].numeric())
 
 
 class FeatureTable(object):
@@ -75,19 +41,27 @@ class FeatureTable(object):
 
     Parameters
     ----------
+    system : str or FeatureSystem, optional
+        The feature system to use: ``'panphon'`` (the default) or
+        ``'phoible'``; see `panphon.feature_systems`. PHOIBLE data are
+        downloaded the first time they are used.
     feature_set : str, optional
-        The set of features to be used by the FeatureTable object.
-        Default is 'spe+'.
+        Deprecated alias for `system`.
     """
 
     TRIE_LEAF_MARKER = None
 
-    def __init__(self, feature_set: str = "spe+"):
-        bases_fn, weights_fn = feature_sets[feature_set]
-        self.weights = self._read_weights(weights_fn)
-        self.segments, self.seg_dict, self.names = self._read_bases(
-            bases_fn, self.weights
-        )
+    def __init__(
+        self,
+        system: str | FeatureSystem = DEFAULT_SYSTEM,
+        *,
+        feature_set: str | None = None,
+    ) -> None:
+        self.system = resolve_system(system, feature_set)
+        table = self.system.read_table()
+        self.names = list(table.columns[1:])
+        self.weights = self.system.read_weights(self.names)
+        self.segments, self.seg_dict = self._read_bases(table, self.weights)
         self.seg_regex = self._build_seg_regex()
         self.seg_trie = self._build_seg_trie()
         self.longest_seg = max([len(x) for x in self.seg_dict.keys()])
@@ -106,46 +80,21 @@ class FeatureTable(object):
         return unicodedata.normalize("NFD", data)
 
     def _read_bases(
-        self, fn: str, weights
-    ) -> tuple[
-        list[tuple[str, Segment]],
-        dict[str, Segment],
-        list[str],
-    ]:
-        # Define the specification to integer mapping
+        self, table: pd.DataFrame, weights: list[float]
+    ) -> tuple[list[tuple[str, Segment]], dict[str, Segment]]:
         spec_to_int = {"+": 1, "0": 0, "-": -1}
-
-        # Read the file name with the phonemes and their feature specification
-        with files("panphon").joinpath(fn).open(encoding="utf-8") as f:
-            df = pd.read_csv(f)
-
-        # Normalize the IPA representations
+        df = table.copy()
         df["ipa"] = df["ipa"].apply(self.normalize)
-
-        # Compute a list of feature names and convert the corresponding
-        # specifications to integers
-        feature_names = list(df.columns[1:])
-        df[feature_names] = df[feature_names].map(lambda x: spec_to_int[x])
-        # Create the segments list
+        df[self.names] = df[self.names].map(lambda x: spec_to_int[x])
         segments = [
-            (row["ipa"], Segment(feature_names, row[1:].to_dict(), weights=weights))
+            (row["ipa"], Segment(self.names, row[1:].to_dict(), weights=weights))
             for (_, row) in df.iterrows()
         ]
-
-        # Convert to dictionary
-        seg_dict = dict(segments)
-
-        return segments, seg_dict, feature_names
-
-    def _read_weights(self, weights_fn: str) -> list[float]:
-        with files("panphon").joinpath(weights_fn).open(encoding="utf-8") as f:
-            df = pd.read_csv(f)
-        weights = df.iloc[0].astype(float).tolist()
-        return weights
+        return segments, dict(segments)
 
     def _build_seg_regex(self) -> re.Pattern:
         segs = sorted(self.seg_dict.keys(), key=lambda x: len(x), reverse=True)
-        return re.compile(r"(?P<all>{})".format("|".join(segs)))
+        return re.compile(r"(?P<all>{})".format("|".join(map(re.escape, segs))))
 
     def _build_seg_trie(self) -> dict:
         trie: dict = {}
@@ -611,10 +560,9 @@ class FeatureTable(object):
         Returns:
            Pattern: regular expression pattern equivalent to `pat`
         """
-        s2n = {"-": -1, "0": 0, "+": 1}
         seg_res = []
         for mat in re.findall(r"\[[^]]+\]+", pat):
-            ft_mask = {k: s2n[v] for (v, k) in re.findall(r"([+-])(\w+)", mat)}
+            ft_mask = parse_feature_string(mat, self.names)
             segs = self.all_segs_matching_fts(ft_mask)
             seg_res.append("({})".format("|".join(segs)))
         regexp = "".join(seg_res)

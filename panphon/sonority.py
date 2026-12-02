@@ -3,6 +3,7 @@ from . import _panphon
 from . import permissive
 
 from ._panphon import fts
+from .feature_systems import DEFAULT_SYSTEM
 
 
 class BoolTree(object):
@@ -39,12 +40,19 @@ class Sonority(object):
         """Construct a Sonority object
 
         Args:
-            feature_set (str): features set to be used by `FeatureTable`
+            feature_set (str): feature system to be used by `FeatureTable`;
+                only 'panphon' (alias 'spe+') is supported because sonority
+                classes are defined in terms of PanPhon's features
             feature_model (str): 'strict' or 'permissive' feature model
         """
         fm = {'strict': _panphon.FeatureTable,
               'permissive': permissive.PermissiveFeatureTable}
-        self.fm = fm[feature_model](feature_set=feature_set)
+        self.fm = fm[feature_model](system=feature_set)
+        if self.fm.system.name != DEFAULT_SYSTEM:
+            raise ValueError(
+                f"Sonority supports only the '{DEFAULT_SYSTEM}' feature system, "
+                f"not '{self.fm.system.name}'."
+            )
 
     def sonority_from_fts(self, seg):
         """Given a segment as features, returns the sonority on a scale of 1

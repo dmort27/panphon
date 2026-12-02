@@ -9,6 +9,12 @@ import pandas as pd
 import yaml
 
 from . import _panphon, xsampa
+from .feature_systems import (
+    DEFAULT_SYSTEM,
+    FeatureSystem,
+    resolve_system,
+    validate_feature_names,
+)
 
 
 def flip(s):
@@ -31,22 +37,33 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
 
     def __init__(
         self,
-        feature_set="spe+",
+        system: str | FeatureSystem = DEFAULT_SYSTEM,
         feature_model="strict",
         ipa_bases=os.path.join("data", "ipa_bases.csv"),
         dias=os.path.join("data", "diacritic_definitions.yml"),
+        *,
+        feature_set: str | None = None,
     ):
         """Construct a PermissiveFeatureTable object
 
         Args:
-            feature_set (str): feature system (for API compatibility)
+            system (str | FeatureSystem): feature system; only 'panphon' is
+                supported because bases and diacritics are defined in terms of
+                PanPhon's features
             feature_model (str): feature parsing model (for API compatibility)
             ipa_bases (str): path from panphon root to CSV file definining
                              features of bases (unmodified consonants and
                              vowels)
             dias (str): path from panphon root to YAML file containing rules
                         for diacritics and modifiers
+            feature_set (str | None): deprecated alias for `system`
         """
+        self.system = resolve_system(system, feature_set)
+        if self.system.name != DEFAULT_SYSTEM:
+            raise ValueError(
+                "PermissiveFeatureTable supports only the "
+                f"'{DEFAULT_SYSTEM}' feature system, not '{self.system.name}'."
+            )
         dias = files("panphon") / dias
         self.bases, self.names = self._read_ipa_bases(ipa_bases)
         self.prefix_dias, self.postfix_dias = self._read_dias(dias)
@@ -55,7 +72,7 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                 self.bases, self.prefix_dias, self.postfix_dias
             )
         self.xsampa = xsampa.XSampa()
-        self.weights = self._read_weights()
+        self.weights = self.system.read_weights(self.names)
 
     def _read_ipa_bases(
         self, fn: str
@@ -79,6 +96,9 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         with dias.open('r', encoding='utf-8') as f:
             defs = yaml.load(f.read(), Loader=yaml.FullLoader)
             for dia in defs['diacritics']:
+                validate_feature_names(
+                    dia['content'], self.names, f"Diacritic '{dia['name']}'"
+                )
                 if dia['position'] == 'pre':
                     prefix[dia['marker']] = dia['content']
                 else:
@@ -98,18 +118,6 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
 
     def _build_seg_regex(self):
         return self.seg_regex
-
-    def _read_weights(
-            self,
-            filename=os.path.join(
-                "data", "feature_weights.csv")):
-        path = files("panphon").joinpath(filename)
-        with path.open(encoding='utf-8') as f:
-            df = pd.read_csv(f)
-
-        # Weights are in first row
-        weights = df.iloc[0].astype(float).tolist()
-        return weights
 
     def fts(self, segment):
         """Return features corresponding to segment as list of (value,

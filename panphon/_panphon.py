@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 
-import os.path
 import unicodedata
 from functools import reduce
 from importlib.resources import files
@@ -11,21 +10,19 @@ import pandas as pd
 import regex as re
 
 from . import xsampa
+from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
+from .segment import FEATURE_SPEC_REGEX
 
 # logging.basicConfig(level=logging.DEBUG)
 
 
-FT_REGEX = re.compile(r'([-+0])([a-z][A-Za-z]*)', re.U | re.X)
+FT_REGEX = FEATURE_SPEC_REGEX
 MT_REGEX = re.compile(r'\[[-+0a-zA-Z ,;]*\]')
 SEG_REGEX = re.compile(r'[\p{InBasic_Latin}\p{InGreek_and_Coptic}' +
                        r'\p{InIPA_Extensions}ŋœ\u00C0-\u00FF]' +
                        r'[\u0300-\u0360\u0362-\u036F]*' +
                        r'\p{InSpacing_Modifier_Letters}*',
                        re.U | re.X)
-filenames = {
-    'spe+': os.path.join('data', 'ipa_all.csv'),
-    'panphon': os.path.join('data', 'ipa_all.csv'),
-}
 
 
 def segment_text(text: str, seg_regex: re.Pattern = SEG_REGEX) -> Iterator[str]:
@@ -123,24 +120,33 @@ def word2array(ft_names: List[str], word: List[List[Tuple[str, str]]]) -> np.nda
 class FeatureTable(object):
     """Encapsulate the segment <=> feature mapping.
 
-    This class provides access to the segment-to-feature mapping stored in
-    the data file "data/ipa_all.csv" and related functionality for working
-    with phonological features.
+    This class provides access to the segment-to-feature mapping of a feature
+    system (by default, PanPhon's "data/ipa_all.csv") and related
+    functionality for working with phonological features.
     """
 
-    def __init__(self, feature_set: str = 'spe+') -> None:
+    def __init__(
+        self,
+        system: str | FeatureSystem = DEFAULT_SYSTEM,
+        *,
+        feature_set: str | None = None,
+    ) -> None:
         """Construct a FeatureTable object.
 
         Parameters
         ----------
+        system : str or FeatureSystem, optional
+            The feature system to use: ``'panphon'`` (the default) or
+            ``'phoible'``; see `panphon.feature_systems`.
         feature_set : str, optional
-            The feature set that the FeatureTable will use. Currently,
-            there is only one of these ("spe+"). Default is "spe+".
+            Deprecated alias for `system`.
         """
-        filename = filenames[feature_set]
-        self.segments, self.seg_dict, self.names = self._read_table(filename)
+        self.system = resolve_system(system, feature_set)
+        self.segments, self.seg_dict, self.names = self._read_table(
+            self.system.read_table()
+        )
         self.seg_seq = {seg[0]: i for (i, seg) in enumerate(self.segments)}
-        self.weights = self._read_weights()
+        self.weights = self.system.read_weights(self.names)
         self.seg_regex = self._build_seg_regex()
         self.longest_seg = max([len(x) for x in self.seg_dict.keys()])
         self.xsampa = xsampa.XSampa()
@@ -149,20 +155,17 @@ class FeatureTable(object):
     def normalize(data: str) -> str:
         return unicodedata.normalize('NFD', data)
 
-    def _read_table(self, filename: str) -> tuple[
+    def _read_table(self, df: pd.DataFrame) -> tuple[
         Iterable[tuple[str, list[tuple[str, str]]]],
         dict[str, list[tuple[str, str]]],
         list[str]
     ]:
         """
-        Read the data from a CSV into:
-        - a zip iterator of (ipa, features) tuples,
+        Convert a segment table into:
+        - a list of (ipa, features) tuples,
         - a dict mapping IPA strings to their features,
         - and a list of feature names.
         """
-        with files('panphon').joinpath(filename).open('rb') as f:
-            df = pd.read_csv(f)
-
         header: list[str] = list(df.columns)
         names: list[str] = header[1:]
 
@@ -181,18 +184,10 @@ class FeatureTable(object):
 
         return list(zip(ipa, specs))[1:], seg_dict, names
 
-    def _read_weights(self, filename: str = os.path.join(
-            'data', 'feature_weights.csv')
-    ) -> List[float]:
-        with files('panphon').joinpath(filename).open(encoding='utf-8') as f:
-            df = pd.read_csv(f)
-        weights = df.iloc[0].astype(float).tolist()
-        return weights
-
     def _build_seg_regex(self) -> re.Pattern:
         # Build a regex that will match individual segments in a string.
         segs = sorted(self.seg_dict.keys(), key=lambda x: len(x), reverse=True)
-        return re.compile(r'(?P<all>{})'.format('|'.join(segs)))
+        return re.compile(r'(?P<all>{})'.format('|'.join(map(re.escape, segs))))
 
     def fts(self, segment: str) -> List[Tuple[str, str]]:
         """Return features corresponding to segment.

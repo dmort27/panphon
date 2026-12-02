@@ -1,11 +1,52 @@
 # -*- coding: utf-8 -*-
 
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from typing import TypeVar, List, Dict
 import regex as re
 
+from .feature_systems import validate_feature_names
+
 T = TypeVar('T')
+
+FEATURE_SPEC_REGEX = re.compile(r'([-+0])([A-Za-z]\w*)')
+SPEC_TO_INT: dict[str, int] = {'-': -1, '0': 0, '+': 1}
+_SPEC_SEPARATORS = re.compile(r'[\s,;\[\]]*')
+
+
+def parse_feature_string(ftstr: str, names: Collection[str] | None = None) -> dict[str, int]:
+    """Parse a feature specification string such as ``'[+son -syl 0cor]'``.
+
+    Specifications are a value (``+``, ``-``, or ``0``) immediately followed
+    by a feature name. They may be separated by whitespace, commas, or
+    semicolons and enclosed in square brackets.
+
+    Parameters
+    ----------
+    ftstr : str
+        The feature specification string.
+    names : Collection[str] or None, optional
+        If given, the feature names allowed in `ftstr`.
+
+    Returns
+    -------
+    Dict[str, int]
+        Mapping from feature names to -1, 0, or 1.
+
+    Raises
+    ------
+    ValueError
+        If `ftstr` contains text that is not a feature specification, or a
+        feature that is not in `names`.
+    """
+    leftover = FEATURE_SPEC_REGEX.sub(' ', ftstr)
+    if not _SPEC_SEPARATORS.fullmatch(leftover):
+        raise ValueError(f"Malformed feature specification string: {ftstr!r}.")
+    fts = {k: SPEC_TO_INT[v] for (v, k) in FEATURE_SPEC_REGEX.findall(ftstr)}
+    if names is not None:
+        validate_feature_names(fts, names, f"Feature string {ftstr!r}")
+    return fts
+
 
 class Segment(Mapping[str, int]):
     """Model a phonological segment as a vector of features.
@@ -20,8 +61,9 @@ class Segment(Mapping[str, int]):
     features : Dict[str, int], optional
         Name-feature pairs for specified features. Default is empty dict.
     ftstr : str, optional
-        A string, each /(+|0|-)\\w+/ sequence of which is interpreted as a 
-        feature specification. Default is empty string.
+        A feature specification string such as ``'[+son -syl 0cor]'`` (see
+        `parse_feature_string`); its features must be in `names`. Default is
+        empty string.
     weights : List[float], optional
         An ordered list of feature weights/saliences. Default is empty list,
         which results in uniform weights of 1.0.
@@ -37,9 +79,7 @@ class Segment(Mapping[str, int]):
                 self.data[name] = features[name]
             else:
                 self.data[name] = 0
-        for m in re.finditer(r'(\+|0|-)(\w+)', ftstr):
-            v, k = m.groups()
-            self.data[k] = self.s2n[v]
+        self.data.update(parse_feature_string(ftstr, names))
         if weights:
             self.weights = weights
         else:

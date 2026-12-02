@@ -1,6 +1,6 @@
 -
     name: labial obstruents
-    def: "[-son +ant -cor + lab]"
+    def: "[-son +ant -cor +lab]"
     label: P
 -
     name: coronal fricatives

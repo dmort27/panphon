@@ -3,9 +3,10 @@
 import unittest
 import panphon
 from panphon import distance
+from panphon.feature_systems import get_feature_system
 
 feature_model = 'segment'
-dim = 24
+dim = len(get_feature_system('panphon').feature_names())
 
 
 class TestLevenshtein(unittest.TestCase):
@@ -69,6 +70,22 @@ class TestWeightedFeatureEditDist(unittest.TestCase):
     def test_trivial2(self):
         self.assertGreater(self.dist.weighted_feature_edit_distance('ti', 'te'),
                            self.dist.weighted_feature_edit_distance('ti', 'tḭ'))
+
+
+class TestWeightsFollowFeatureNames(unittest.TestCase):
+    """Weights are matched to features by name (length 0.125, tenseness 0.25)."""
+
+    def test_length_and_tenseness_weights(self):
+        for model in ['segment', 'strict', 'permissive']:
+            dist = distance.Distance(feature_model=model)
+            for target, expected in [('biːt', 0.25), ('bɪt', 0.5)]:
+                with self.subTest(model=model, target=target):
+                    self.assertEqual(dist.weighted_feature_edit_distance('bit', target), expected)
+
+    def test_segment_weighted_distance(self):
+        ft = distance.Distance().fm
+        self.assertEqual(ft.fts('i').weighted_distance(ft.fts('iː')), 0.25)
+        self.assertEqual(ft.fts('i').weighted_distance(ft.fts('ɪ')), 0.5)
 
 
 class TestHammingFeatureEditDistanceDivMaxlen(unittest.TestCase):
