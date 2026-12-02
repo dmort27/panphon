@@ -47,6 +47,48 @@ False
 [[u'-', u'-', u'+', u'+', u'-', u'-', u'-', u'0', u'-', u'-', u'-', u'+', u'+', u'-', u'-', u'-', u'-', u'-', u'-', u'-', u'0', u'-'], [u'+', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'0', u'-', u'0', u'-', u'-', u'+', u'+', u'-', u'-', u'+', u'-'], [u'+', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'0', u'-', u'0', u'+', u'+', u'-', u'+', u'+', u'-', u'+', u'-'], [u'-', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'+', u'+', u'-', u'-', u'+', u'-', u'+', u'+', u'-', u'0', u'-']]
 ```
 
+## Feature Systems
+
+PanPhon can represent segments with more than one phonological feature system. The system is chosen with the optional `system` argument of `FeatureTable` (and of `panphon._panphon.FeatureTable` and `panphon.distance.Distance`):
+
+| `system` | Features | Data | License |
+| --- | --- | --- | --- |
+| `"panphon"` (default) | PanPhon's features, based on Chomsky & Halle (1968) and Odden (see [below](#ipa-character-databases-ipa_basescsv-and-ipa_allcsv)) | `ipa_all.csv`, distributed with PanPhon | MIT |
+| `"phoible"` | The features of [PHOIBLE 2.0](https://phoible.org/) (see [below](#phoible-features)) | downloaded on first use | CC BY-SA 3.0 |
+
+```python
+>>> import panphon, panphon.distance
+>>> ft = panphon.FeatureTable(system="phoible")
+>>> ft.names[:5]
+['tone', 'stress', 'syllabic', 'short', 'long']
+>>> dst = panphon.distance.Distance(system="phoible")
+```
+
+Because PHOIBLE is licensed under CC BY-SA, it cannot be distributed with PanPhon. The first time `system="phoible"` is used, PanPhon downloads the PHOIBLE 2.0.1 CLDF release from [Zenodo](https://zenodo.org/records/2677911), converts its `parameters.csv` to the structure of `ipa_all.csv`, and saves the result as `panphon/data/phoible_ipa_all.csv`. After that, the saved file is used and no network access is needed. The conversion:
+
+* drops segments written as alternatives (e.g. `n̪|n`) and segments with unspecified (`N`) feature values;
+* reduces contour values of complex segments (e.g. `-,+` for *high* in a diphthong) to `0` unless all their parts agree; and
+* normalizes segments to Unicode NFD, as for `ipa_all.csv`.
+
+**If you use PHOIBLE in published research, please cite it.** PanPhon issues a `panphon.feature_systems.CitationReminder` warning with the citation whenever PHOIBLE data are loaded (you can silence it with `warnings.filterwarnings("ignore", category=CitationReminder)`):
+
+```
+@book{phoible,
+  address   = {Jena},
+  editor    = {Steven Moran and Daniel McCloy},
+  publisher = {Max Planck Institute for the Science of Human History},
+  title     = {PHOIBLE 2.0},
+  url       = {https://phoible.org/},
+  year      = {2019}
+}
+```
+
+Each feature system has its own feature weights for weighted distances (`feature_weights.csv` for `panphon`, `phoible_feature_weights.csv` for `phoible`). Weights are matched to features by name. The PHOIBLE weights are currently uniform (all 1). The number and order of features always follow the columns of the system's segment table.
+
+Some functionality is defined in terms of PanPhon's own features and so is available only with `system="panphon"`: `PermissiveFeatureTable` (and `feature_model="permissive"`), `Sonority`, and Dolgopolsky-class methods such as `Distance.dolgo_prime_distance`.
+
+Other feature systems can be added by registering a `panphon.feature_systems.FeatureSystem` with `register_feature_system`, or by passing a `FeatureSystem` instance directly as `system`.
+
 ## Summary of Functionality
 
 ### Operations on feature sets and segments
@@ -183,15 +225,15 @@ Fast Levenshtein distance after collapsing segments into an enhanced version of 
 
 `panphon.distance.Distance` .**feature_edit_distance**
 
-Edit distance where each feature-edit has cost 1/22. Edits from unspecified to specified cost 1/44.
+Edit distance where each feature-edit has cost 1/*n*, where *n* is the number of features in the feature system (24 for `panphon`, 37 for `phoible`). Edits from unspecified to specified cost 1/(2*n*).
 
 `panphon.distance.Distance` .**hamming_feature_edit_distance**
 
-Edit distance where each feature-edit has cost 1/22. Edits from unspecified to specified also cost 1/22. Insertions and substitutions each cost 1.
+Edit distance where each feature-edit has cost 1/*n* (see above). Edits from unspecified to specified also cost 1/*n*. Insertions and substitutions each cost 1.
 
 `panphon.distance.Distance` .**weighted_feature_edit_distance**
 
-Edit distance where costs of feature edits are differently weighted depending on their class and subjective variability. All of these methods have the same interface and patterns of usage, demonstrated below:
+Edit distance where costs of feature edits are differently weighted depending on their class and subjective variability. The weights depend on the feature system (see [Feature Systems](#feature-systems)). All of these methods have the same interface and patterns of usage, demonstrated below:
 
 
 ```python
@@ -254,10 +296,56 @@ The IPA Character Table is a CSV file in which the first column contains an IPA 
 * **velaric**: velaric airstream mechanism (click)
 * **tense**: tense
 * **long**: long
+* **hitone**: high tone (for tone letters; Yip-style tone feature)
+* **hireg**: high register (for tone letters; Yip-style register feature)
 
 Inspiration for the data in these tables is drawn primarily from two sources: the data files for [HsSPE](https://github.com/dmort27/HsSPE) and Bruce Hayes's [feature spreadsheet](http://www.linguistics.ucla.edu/people/hayes/IP/#features). It has since be re-rationalizeds based on evidence from a wide range of sources. As such, any special relationship to these prior inspirations has been eliminated.
 
 The IPA Character Table `ipa_bases.csv` is intended to contain all of the unmodified segmental symbols in IPA, as well as all common affricates and dually-articulated segments. It is meant to be augmented by the rule-driven application of diacritics and modifiers.
+
+### PHOIBLE Features
+
+With `system="phoible"`, segments are described with the 37 features of [PHOIBLE 2.0](https://phoible.org/parameters), coded as +, -, or 0 (see [Feature Systems](#feature-systems) for how the data are obtained and converted):
+
+* **tone**: tone (the segment is a tone)
+* **stress**: stress
+* **syllabic**: syllabic
+* **short**: short (extra-short)
+* **long**: long
+* **consonantal**: consonantal
+* **sonorant**: sonorant
+* **continuant**: continuant
+* **delayedRelease**: delayed release
+* **approximant**: approximant
+* **tap**: tap
+* **trill**: trill
+* **nasal**: nasal
+* **lateral**: lateral
+* **labial**: labial
+* **round**: round
+* **labiodental**: labiodental
+* **coronal**: coronal
+* **anterior**: anterior
+* **distributed**: distributed
+* **strident**: strident
+* **dorsal**: dorsal
+* **high**: high
+* **low**: low
+* **front**: front
+* **back**: back
+* **tense**: tense
+* **retractedTongueRoot**: retracted tongue root
+* **advancedTongueRoot**: advanced tongue root
+* **periodicGlottalSource**: periodic glottal source (voicing)
+* **epilaryngealSource**: epilaryngeal source
+* **spreadGlottis**: spread glottis
+* **constrictedGlottis**: constricted glottis
+* **fortis**: fortis
+* **raisedLarynxEjective**: raised larynx (ejective)
+* **loweredLarynxImplosive**: lowered larynx (implosive)
+* **click**: click
+
+See Moran & McCloy (2019) and the [PHOIBLE documentation](https://phoible.org/conventions) for the definitions of these features.
 
 ## Configuration and Rule Files
 

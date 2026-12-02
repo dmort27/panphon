@@ -1,5 +1,5 @@
 import os.path
-from functools import partial
+from functools import cached_property, partial
 from importlib.resources import files
 from typing import Callable, Any, Dict
 
@@ -9,6 +9,7 @@ import regex as re
 import yaml
 
 from . import _panphon, featuretable, permissive, xsampa
+from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
 
 
 def zerodiviszero(f: Callable) -> Callable:
@@ -42,23 +43,52 @@ def ftstr2dict(ftstr: str) -> Dict[str, int]:
 class Distance(object):
     """Measures of phonological distance."""
 
-    def __init__(self, feature_set: str = 'spe+', feature_model: str = 'segment') -> None:
+    def __init__(
+        self,
+        system: str | FeatureSystem = DEFAULT_SYSTEM,
+        feature_model: str = 'segment',
+        *,
+        feature_set: str | None = None,
+    ) -> None:
         """Construct a Distance object.
 
         Parameters
         ----------
-        feature_set : str, optional
-            Feature set to be used by the Distance object. Default is 'spe+'.
+        system : str or FeatureSystem, optional
+            Feature system to be used by the Distance object: 'panphon' (the
+            default) or 'phoible'. Feature vectors, and hence the weights used
+            by weighted distances, depend on the system.
         feature_model : str, optional
             Feature parsing model to be used by the Distance object.
             Options are 'strict', 'permissive', or 'segment'. Default is 'segment'.
+        feature_set : str, optional
+            Deprecated alias for `system`.
         """
-        fm = {'strict': _panphon.FeatureTable,
-              'permissive': permissive.PermissiveFeatureTable,
-              'segment': featuretable.FeatureTable}
-        self.fm = fm[feature_model](feature_set=feature_set)
+        fm: dict[str, type[featuretable.FeatureTable] | type[_panphon.FeatureTable]] = {
+            'strict': _panphon.FeatureTable,
+            'permissive': permissive.PermissiveFeatureTable,
+            'segment': featuretable.FeatureTable,
+        }
+        self.fm = fm[feature_model](system=resolve_system(system, feature_set))
         self.xs = xsampa.XSampa()
-        self.dolgo_prime = self._dolgopolsky_prime()
+
+    @cached_property
+    def dolgo_prime(self):
+        """Dolgopolsky prime classes as (feature_mask, label) tuples.
+
+        Raises
+        ------
+        ValueError
+            If the classes use features absent from the feature system.
+        """
+        return self._dolgopolsky_prime()
+
+    @cached_property
+    def _segmenter(self) -> featuretable.FeatureTable:
+        """FeatureTable (of the same feature system) used to split words into segments."""
+        if isinstance(self.fm, featuretable.FeatureTable):
+            return self.fm
+        return featuretable.FeatureTable(system=self.fm.system)
 
     def _dolgopolsky_prime(self, filename=os.path.join('data', 'dolgopolsky_prime.yml')):
         """Read Dolgopolsky classes and construct function cascade.
@@ -79,6 +109,13 @@ class Distance(object):
             dolgo_prime = yaml.load(f.read(), Loader=yaml.FullLoader)
             for rule in dolgo_prime:
                 rules.append((ftstr2dict(rule['def']), rule['label']))
+        unknown = sorted({ft for (mask, _) in rules for ft in mask} - set(self.fm.names))
+        if unknown:
+            raise ValueError(
+                f"Dolgopolsky prime classes are not defined for the "
+                f"'{self.fm.system.name}' feature system (unknown features: "
+                f"{', '.join(unknown)})."
+            )
         return rules
 
     def map_to_dolgo_prime(self, s):
@@ -447,11 +484,11 @@ class Distance(object):
                     lambda v: 1,
                     lambda x,y: 0 if x == y else 1,
                     [[]],
-                    self.fm.ipa_segs(h),
-                    self.fm.ipa_segs(r)
+                    self._segmenter.ipa_segs(h),
+                    self._segmenter.ipa_segs(r)
                 )
                 errors.append(phoneme_edits)
-            total_phones = sum([len(self.fm.ipa_segs(r)) for r in ref])
+            total_phones = sum([len(self._segmenter.ipa_segs(r)) for r in ref])
 
             return sum(errors) / total_phones
         else:
@@ -470,8 +507,7 @@ class Distance(object):
         """
         if hyp and ref:
             errors = sum([self.feature_edit_distance(h, r) for (h, r) in zip(hyp, ref)])
-            ft = featuretable.FeatureTable()
-            total_phones = sum([len(ft.ipa_segs(r)) for r in ref])
+            total_phones = sum([len(self._segmenter.ipa_segs(r)) for r in ref])
             return errors / total_phones
         else:
             return 0.0
@@ -809,7 +845,7 @@ class Distance(object):
 
     @xsampaopt
     def partial_hamming_feature_edit_distance(self, source, target, xsampa=False):
-        """String edit distance with insdel cost = 1 and sub costs are 1/22 or 1/44 depending on specification.
+        """String edit distance with insdel cost = 1 and sub costs of 1/|V| or 1/(2|V|) depending on specification.
 
         This method implements a distance metric which is neither identical to
         hamming distance nor to feature edit distance.
@@ -841,7 +877,7 @@ class Distance(object):
     @zerodiviszero
     @xsampaopt
     def partial_hamming_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
-        """String edit distance with insdel cost = 1 and sub costs are 1/22 or 1/44 depending on specification.
+        """String edit distance with insdel cost = 1 and sub costs of 1/|V| or 1/(2|V|) depending on specification.
 
         This method implements a distance metric which is neither identical to
         hamming distance nor to feature edit distance and normalizes it by the

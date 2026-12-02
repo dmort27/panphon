@@ -12,7 +12,7 @@ class Collapser(object):
     ):
         fm = {'strict': _panphon.FeatureTable,
               'permissive': permissive.PermissiveFeatureTable}
-        self.fm = fm[feature_model](feature_set=feature_set)
+        self.fm = fm[feature_model](system=feature_set)
         self.rules = self._load_table(tablename)
 
     def _load_table(self, tablename: str):
