@@ -31,9 +31,9 @@ class Modifiers(NamedTuple):
 
 
 # Variables representing the cached data structures
-_modifiers = None
-_features = None
-_segment_re = None
+_modifiers: Modifiers | None = None
+_features: FeatureVectors | None = None
+_segment_re: re.Pattern[str] | None = None
 
 # Mapping between string and numeric representation of features
 plus_minus_to_int = {"+": 1, "0": 0, "-": -1}
@@ -42,11 +42,21 @@ plus_minus_to_int = {"+": 1, "0": 0, "-": -1}
 def vector_to_hash(vector: np.ndarray) -> bytes:
     """
     Convert np.ndarray feature vector to hashable bytes representation.
+
+    Parameters
+    ----------
+    vector : np.ndarray
+        A feature vector.
+
+    Returns
+    -------
+    bytes
+        The raw bytes of `vector` (dependent on its dtype).
     """
     return vector.tobytes()
 
 
-def generate_feature_vectors(feature_table="ipa_bases.csv") -> FeatureVectors:
+def generate_feature_vectors(feature_table: str = "ipa_bases.csv") -> FeatureVectors:
     """
     Build a FeatureVectors object based on the contents of a feature table
     file.
@@ -54,6 +64,7 @@ def generate_feature_vectors(feature_table="ipa_bases.csv") -> FeatureVectors:
     Parameters
     ----------
     feature_table : str
+        Name of a CSV file in the ``panphon/data`` directory.
 
     Returns
     -------
@@ -61,8 +72,8 @@ def generate_feature_vectors(feature_table="ipa_bases.csv") -> FeatureVectors:
         An object with a list of phonemes, a feature matrix, and mappings
         from phonemes to row indices and from vectors to row indices.
     """
-    feature_table = files("panphon") / "data" / feature_table
-    with feature_table.open("r", encoding="utf-8") as f:
+    table_path = files("panphon") / "data" / feature_table
+    with table_path.open("r", encoding="utf-8") as f:
         df = pd.read_csv(f)
     feature_names: list[str] = list(df.columns[1:].astype(str))
 
@@ -82,7 +93,7 @@ def generate_feature_vectors(feature_table="ipa_bases.csv") -> FeatureVectors:
     phoneme_to_index = {phoneme: idx for idx, phoneme in enumerate(phonemes)}
 
     # Build vector_to_index mapping (hash of vector -> row index)
-    vector_to_index = {}
+    vector_to_index: dict[bytes, int] = {}
     for idx, vector in enumerate(feature_matrix):
         vector_hash = vector_to_hash(vector)
         # For duplicate vectors, we keep only the first occurrence
@@ -98,7 +109,15 @@ def generate_feature_vectors(feature_table="ipa_bases.csv") -> FeatureVectors:
     )
 
 
-def get_features():
+def get_features() -> FeatureVectors:
+    """
+    Return the (cached) feature vectors for the default feature table.
+
+    Returns
+    -------
+    FeatureVectors
+        The result of `generate_feature_vectors()`, computed on first call.
+    """
     global _features
     if _features is None:
         _features = generate_feature_vectors()
@@ -106,9 +125,38 @@ def get_features():
 
 
 def generate_modifiers(definitions_fn: str = "diacritic_definitions.yml") -> Modifiers:
+    """
+    Build a Modifiers object from a diacritic definitions file.
+
+    Parameters
+    ----------
+    definitions_fn : str
+        Name of a YAML file of diacritic definitions in the ``panphon/data``
+        directory.
+
+    Returns
+    -------
+    Modifiers
+        The prefix and postfix modifier markers, and a mapping from each
+        marker to its feature vector (non-zero where the modifier sets a
+        feature) and a function adding the marker to a phoneme string.
+    """
     features = get_features()
 
     def compute_mod_vector(content: dict[str, str]) -> np.ndarray:
+        """
+        Compute the feature vector of a modifier.
+
+        Parameters
+        ----------
+        content : dict[str, str]
+            Mapping from feature names to '+', '-', or '0'.
+
+        Returns
+        -------
+        np.ndarray
+            Float vector with the values from `content` and 0 elsewhere.
+        """
         vector = np.zeros(len(features.feature_names))
         for name, value in content.items():
             idx = features.feature_names.index(name)
@@ -118,9 +166,9 @@ def generate_modifiers(definitions_fn: str = "diacritic_definitions.yml") -> Mod
 
     with (files("panphon") / "data" / definitions_fn).open(encoding="utf-8") as f:
         definitions = safe_load(f)
-    prefix = []
-    postfix = []
-    transforms = OrderedDict()
+    prefix: list[str] = []
+    postfix: list[str] = []
+    transforms: OrderedDict[str, tuple[np.ndarray, Callable[[str], str]]] = OrderedDict()
     for modifier in definitions["diacritics"]:
         marker = modifier["marker"]
         vector = compute_mod_vector(modifier["content"])
@@ -133,7 +181,15 @@ def generate_modifiers(definitions_fn: str = "diacritic_definitions.yml") -> Mod
     return Modifiers(prefix, postfix, transforms)
 
 
-def get_modifiers():
+def get_modifiers() -> Modifiers:
+    """
+    Return the (cached) modifiers for the default diacritic definitions.
+
+    Returns
+    -------
+    Modifiers
+        The result of `generate_modifiers()`, computed on first call.
+    """
     global _modifiers
     if _modifiers is None:
         _modifiers = generate_modifiers()
@@ -141,6 +197,15 @@ def get_modifiers():
 
 
 def build_segment_re() -> re.Pattern[str]:
+    """
+    Build a regular expression matching a segment with optional diacritics.
+
+    Returns
+    -------
+    re.Pattern[str]
+        A pattern whose three groups are the prefix modifiers, the base
+        phoneme, and the postfix modifiers.
+    """
     feature_vectors = get_features()
     modifiers = get_modifiers()
     segment_re = re.compile(
@@ -154,7 +219,15 @@ def build_segment_re() -> re.Pattern[str]:
     return segment_re
 
 
-def get_segment_re() -> re.Pattern:
+def get_segment_re() -> re.Pattern[str]:
+    """
+    Return the (cached) segment regular expression.
+
+    Returns
+    -------
+    re.Pattern[str]
+        The result of `build_segment_re()`, computed on first call.
+    """
     global _segment_re
     if _segment_re is None:
         _segment_re = build_segment_re()
@@ -166,6 +239,17 @@ def compute_phoneme_vector(ipa: str) -> tuple[np.ndarray, str] | None:
     Compute the feature vector for a phoneme that may include diacritics.
 
     Returns tuple of (vector, canonical_form) or None if phoneme cannot be analyzed.
+
+    Parameters
+    ----------
+    ipa : str
+        A phoneme in IPA, optionally with prefix and postfix diacritics.
+
+    Returns
+    -------
+    tuple[np.ndarray, str] or None
+        The feature vector and `ipa` itself, or None if `ipa` does not start
+        with a recognizable segment.
     """
     features = get_features()
     modifiers = get_modifiers()
@@ -210,7 +294,7 @@ def encode(ipa: str) -> np.ndarray:
     segment_re = get_segment_re()
     features = get_features()
 
-    rows = []
+    rows: list[np.ndarray] = []
     for m in segment_re.finditer(ipa):
         phoneme = m.group(0)
 
@@ -234,12 +318,38 @@ def encode(ipa: str) -> np.ndarray:
 
 
 def hamming_distance(u: np.ndarray, v: np.ndarray) -> int:
+    """
+    Compute the Hamming distance between two feature vectors.
+
+    Parameters
+    ----------
+    u : np.ndarray
+        A feature vector.
+    v : np.ndarray
+        A feature vector of the same length as `u`.
+
+    Returns
+    -------
+    int
+        The number of positions at which `u` and `v` differ.
+    """
     return int(np.sum(u != v))
 
 
 def find_closest_phoneme(target_vector: np.ndarray) -> str:
     """
     Find the closest phoneme to the target vector by applying diacritics.
+
+    Parameters
+    ----------
+    target_vector : np.ndarray
+        The feature vector to approximate.
+
+    Returns
+    -------
+    str
+        The closest base phoneme, with up to `MAX_STEPS` diacritics greedily
+        added to reduce the Hamming distance to `target_vector`.
     """
     features = get_features()
     modifiers = get_modifiers()
@@ -254,7 +364,7 @@ def find_closest_phoneme(target_vector: np.ndarray) -> str:
     # Iterate through the modifiers in multiple passes
     for _ in range(MAX_STEPS):
         found = False
-        candidates = []
+        candidates: list[tuple[int, np.ndarray, str]] = []
         # Iterate through the modifiers, trying each of them
         for _, (vector_tr, phoneme_tr) in modifiers.transforms.items():
             vector_candidate = np.where(vector_tr != 0, vector_tr, vector)
@@ -301,7 +411,7 @@ def decode(matrix: np.ndarray) -> str:
     """
     features = get_features()
 
-    phonemes = []
+    phonemes: list[str] = []
     for vector in matrix:
         # Try exact match first
         vector_hash = vector_to_hash(vector)
@@ -318,7 +428,19 @@ def decode(matrix: np.ndarray) -> str:
 
 # Legacy compatibility - maintain old interface
 def get_vector_for_phoneme(phoneme: str) -> np.ndarray:
-    """Get feature vector for a phoneme (including those with diacritics)."""
+    """Get feature vector for a phoneme (including those with diacritics).
+
+    Parameters
+    ----------
+    phoneme : str
+        A phoneme in IPA, optionally with diacritics.
+
+    Returns
+    -------
+    np.ndarray
+        The feature vector of `phoneme`, or a vector of zeros (with a
+        warning) if it cannot be analyzed.
+    """
     features = get_features()
     if phoneme in features.phoneme_to_index:
         idx = features.phoneme_to_index[phoneme]
