@@ -103,7 +103,7 @@ class Segment(Mapping[str, int]):
         """
         return self.data[key]
 
-    def __setitem__(self, key: str, value: int):
+    def __setitem__(self, key: str, value: int) -> None:
         """Set a feature specification.
 
         Parameters
@@ -175,13 +175,14 @@ class Segment(Mapping[str, int]):
         """
         self.data.update(features)
 
-    def match(self, ft_mask: 'Segment') -> bool:
+    def match(self, ft_mask: Mapping[str, int]) -> bool:
         """Determine whether self's features are a superset of ft_mask's.
 
         Parameters
         ----------
-        ft_mask : Segment
-            Segment object with feature specifications to match against.
+        ft_mask : Mapping[str, int]
+            Segment (or other mapping from feature names to values) with
+            feature specifications to match against.
 
         Returns
         -------
@@ -190,13 +191,14 @@ class Segment(Mapping[str, int]):
         """
         return all([self.data[k] == v for (k, v) in ft_mask.items()])
 
-    def __ge__(self, other: "Segment") -> bool:
+    def __ge__(self, other: Mapping[str, int]) -> bool:
         """Determine whether self's features are a superset of other's.
 
         Parameters
         ----------
-        other : Segment
-            Segment to compare against.
+        other : Mapping[str, int]
+            Segment (or other mapping from feature names to values) to compare
+            against.
 
         Returns
         -------
@@ -223,17 +225,54 @@ class Segment(Mapping[str, int]):
         return Segment(names, data)
 
     def __and__(self, other: "Segment") -> "Segment":
-        """Return Segment of features shared by `self` and `other`"""
+        """Return Segment of features shared by `self` and `other`.
+
+        Parameters
+        ----------
+        other : Segment
+            Object with feature specifications.
+
+        Returns
+        -------
+        Segment
+            New Segment containing (name, value) pairs for each shared feature.
+        """
         return self.intersection(other)
 
     def numeric(self, names: List[str] = []) -> List[int]:
+        """Return feature values as a list of integers.
+
+        Parameters
+        ----------
+        names : List[str], optional
+            Feature names whose values are returned, in order. Default is
+            empty list, which means all features in `self.names`.
+
+        Returns
+        -------
+        List[int]
+            Feature values (-1, 0, or 1) in the order of `names`.
+        """
         if not names:
             names = self.names
-        """Return feature values as a list of integers"""
         return [self.data[k] for k in names]
 
     def strings(self, names: List[str] = []) -> List[str]:
-        """Return feature values as a list of strings"""
+        """Return feature values as a list of strings.
+
+        Parameters
+        ----------
+        names : List[str], optional
+            Feature names whose values are requested. Default is empty list,
+            which means all features in `self.names`. Currently ignored: the
+            values of all features in `self.names` are always returned.
+
+        Returns
+        -------
+        List[str]
+            Feature values ('-', '0', or '+') for all features in
+            `self.names`.
+        """
         if not names:
             names = self.names
         return list(map(lambda x: self.n2s[x], self.numeric()))
@@ -264,10 +303,21 @@ class Segment(Mapping[str, int]):
         return self.distance(other) / len(self.names)
 
     def __sub__(self, other: "Segment") -> float:
-        """Distance between segments, normalized by vector length"""
+        """Distance between segments, normalized by vector length.
+
+        Parameters
+        ----------
+        other : Segment
+            Object to compare with `self`.
+
+        Returns
+        -------
+        float
+            Result of `self.norm_distance(other)`.
+        """
         return self.norm_distance(other)
 
-    def hamming_distance(self, other) -> int:
+    def hamming_distance(self, other: "Segment") -> int:
         """Compute Hamming distance between feature vectors
 
         Args:
@@ -285,7 +335,7 @@ class Segment(Mapping[str, int]):
             other (Segment): object to compare with `self`
 
         Returns:
-            int: the normalized Hamming distance between the two vectors.
+            float: the normalized Hamming distance between the two vectors.
         """
         return self.hamming_distance(other) / len(self.names)
 
@@ -317,7 +367,7 @@ class Segment(Mapping[str, int]):
         """Return dictionary of features that are specified '+' or '-' (1 or -1)
 
         Returns:
-            dict: each feature in `self` for which the value is not 0
+            dict[str, int]: each feature in `self` for which the value is not 0
         """
         return {k: v for (k, v) in self.data.items() if v != 0}
 
@@ -328,6 +378,6 @@ class Segment(Mapping[str, int]):
             other (Segment): object to compare with `self`
 
         Returns:
-            list: the names of the features that differ in the two vectors
+            list[str]: the names of the features that differ in the two vectors
         """
         return [k for (k, v) in self.items() if other[k] != v]

@@ -3,7 +3,8 @@
 import unicodedata
 from functools import reduce
 from importlib.resources import files
-from typing import Iterable, Iterator, List, Set, Tuple, cast
+from collections.abc import Collection, Iterable, Iterator, Sequence
+from typing import List, Set, Tuple, cast
 
 import numpy as np
 import pandas as pd
@@ -112,6 +113,14 @@ def word2array(ft_names: List[str], word: List[List[Tuple[str, str]]]) -> np.nda
     vdict = {'+': 1, '-': -1, '0': 0}
 
     def seg2col(seg: List[Tuple[str, str]]) -> List[int]:
+        """Return the numeric values of `seg` for the features in `ft_names`.
+
+        Args:
+            seg (List[Tuple[str, str]]): (value, feature) tuples of a segment
+
+        Returns:
+            List[int]: 1, -1, or 0 for each feature in `ft_names`
+        """
         seg_dict = dict([(k, v) for (v, k) in seg])
         return [vdict[seg_dict[ft]] for ft in ft_names]
     return np.array([seg2col(s) for s in word], order='F')
@@ -153,6 +162,14 @@ class FeatureTable(object):
 
     @staticmethod
     def normalize(data: str) -> str:
+        """Return `data` in Unicode normalization form NFD.
+
+        Args:
+            data (str): string to normalize
+
+        Returns:
+            str: `data` normalized to NFD
+        """
         return unicodedata.normalize('NFD', data)
 
     def _read_table(self, df: pd.DataFrame) -> tuple[
@@ -208,17 +225,17 @@ class FeatureTable(object):
         """
         return self.seg_dict.get(segment, [])
 
-    def match(self, ft_mask: Set[Tuple[str, str]], ft_seg: Set[Tuple[str, str]]) -> bool:
+    def match(self, ft_mask: Iterable[tuple[str, str]], ft_seg: Iterable[tuple[str, str]]) -> bool:
         """Check if feature mask matches segment features.
 
         Answer question "are `ft_mask`'s features a subset of ft_seg?"
 
         Parameters
         ----------
-        ft_mask : Set[Tuple[str, str]]
-            Pattern defined as set of (value, feature) tuples.
-        ft_seg : Set[Tuple[str, str]]
-            Segment defined as a set of (value, feature) tuples.
+        ft_mask : Iterable[tuple[str, str]]
+            Pattern defined as (value, feature) tuples.
+        ft_seg : Iterable[tuple[str, str]]
+            Segment defined as (value, feature) tuples.
 
         Returns
         -------
@@ -230,7 +247,7 @@ class FeatureTable(object):
     def fts_match(
             self,
             features: Iterable[tuple[str, str]],
-            segment: str | None):
+            segment: str | None) -> bool | None:
         """Check if features match segment with validity checking.
 
         Answer question "are `features` a subset of segment's features?"
@@ -257,7 +274,7 @@ class FeatureTable(object):
                 return feature_set <= set(seg_fts)
         return None
 
-    def longest_one_seg_prefix(self, word, normalize=True):
+    def longest_one_seg_prefix(self, word: str, normalize: bool = True) -> str:
         """Return longest single-segment prefix of a word.
 
         Parameters
@@ -414,7 +431,7 @@ class FeatureTable(object):
         """
         return list(filter(self.seg_known, segs))
 
-    def filter_string(self, word):
+    def filter_string(self, word: str) -> str:
         """Return a string like the input but containing only legal IPA 
         segments
 
@@ -443,7 +460,10 @@ class FeatureTable(object):
             self.fts(s) for s in self.filter_segs(segs)]
         return reduce(lambda a, b: a & b, [set(fts_vec) for fts_vec in fts_vecs])
 
-    def fts_match_any(self, fts, inv):
+    def fts_match_any(
+            self,
+            fts: Collection[tuple[str, str]],
+            inv: Iterable[str]) -> bool:
         """Return `True` if any segment in `inv` matches the features in `fts`
 
         Args:
@@ -456,7 +476,10 @@ class FeatureTable(object):
         """
         return any([self.fts_match(fts, s) for s in inv])
 
-    def fts_match_all(self, fts, inv):
+    def fts_match_all(
+            self,
+            fts: Collection[tuple[str, str]],
+            inv: Iterable[str]) -> bool:
         """Return `True` if all segments in `inv` matches the features in fts
 
         Args:
@@ -469,7 +492,11 @@ class FeatureTable(object):
         """
         return all([self.fts_match(fts, s) for s in inv])
 
-    def fts_contrast2(self, fs, ft_name, inv):
+    def fts_contrast2(
+            self,
+            fs: Collection[tuple[str, str]],
+            ft_name: str,
+            inv: Iterable[str]) -> bool:
         """Return `True` if there is a segment in `inv` that contrasts in feature
         `ft_name`.
 
@@ -496,7 +523,10 @@ class FeatureTable(object):
                             return True
         return False
 
-    def fts_count(self, fts, inv):
+    def fts_count(
+            self,
+            fts: Collection[tuple[str, str]],
+            inv: Iterable[str]) -> int:
         """Return the count of segments in an inventory matching a given
         feature mask.
 
@@ -509,7 +539,10 @@ class FeatureTable(object):
         """
         return len(list(filter(lambda s: self.fts_match(fts, s), inv)))
 
-    def match_pattern(self, pat, word):
+    def match_pattern(
+            self,
+            pat: Sequence[Iterable[tuple[str, str]]],
+            word: str) -> list[list[tuple[str, str]]] | None:
         """Implements fixed-width pattern matching.
 
         Matches just in case pattern is the same length (in segments) as the
@@ -533,8 +566,12 @@ class FeatureTable(object):
         else:
             if all([set(p) <= set(s) for (p, s) in zip(pat, segs)]):
                 return segs
+            return None
 
-    def match_pattern_seq(self, pat, const):
+    def match_pattern_seq(
+            self,
+            pat: Sequence[Iterable[tuple[str, str]]],
+            const: Iterable[str]) -> bool:
         """Implements limited pattern matching. Matches just in case pattern is
         the same length (in segments) as the constituent and each of the
         segments in the pattern is a featural subset of the corresponding
@@ -555,7 +592,8 @@ class FeatureTable(object):
         else:
             return all([set(p) <= set(s) for (p, s) in zip(pat, segs)])
 
-    def all_segs_matching_fts(self, fts):
+    def all_segs_matching_fts(
+            self, fts: Collection[tuple[str, str]]) -> list[str]:
         """Return segments matching a feature mask, both as (value, feature)
         tuples (sorted in reverse order by length).
 
@@ -571,7 +609,7 @@ class FeatureTable(object):
                 matching_segs.append(seg)
         return sorted(matching_segs, key=lambda x: len(x), reverse=True)
 
-    def compile_regex_from_str(self, ft_str):
+    def compile_regex_from_str(self, ft_str: str) -> re.Pattern:
         """Given a string describing features masks for a sequence of segments,
         return a regex matching the corresponding strings.
 
@@ -593,7 +631,7 @@ class FeatureTable(object):
         regex = re.compile(pattern)
         return regex
 
-    def segment_to_vector(self, seg):
+    def segment_to_vector(self, seg: str) -> list[str]:
         """Given a Unicode IPA segment, return a list of feature specificiations
         in cannonical order.
 
@@ -607,20 +645,37 @@ class FeatureTable(object):
         ft_dict = {ft: val for (val, ft) in self.fts(seg)}
         return [ft_dict[name] for name in self.names]
 
-    def tensor_to_numeric(self, t):
+    def tensor_to_numeric(
+            self, t: Iterable[Iterable[str]]) -> list[list[int]]:
+        """Convert '+'/'-'/'0' feature values to 1/-1/0.
+
+        Args:
+            t (Iterable[Iterable[str]]): sequence of feature vectors whose
+                                         values are '+', '-', or '0'
+
+        Returns:
+            list[list[int]]: the same vectors with values mapped to 1, -1, or 0
+        """
         return list(map(lambda a:
                     list(map(lambda b: {'+': 1, '-': -1, '0': 0}[b], a)), t))
 
-    def word_to_vector_list(self, word, numeric=False, xsampa=False):
+    def word_to_vector_list(
+            self,
+            word: str,
+            numeric: bool = False,
+            xsampa: bool = False) -> list[list[str]] | list[list[int]]:
         """Return a list of feature vectors, given a Unicode IPA word.
 
         Args:
             word (str): string in IPA
             numeric (bool): if True, return features as numeric values instead
                             of strings
+            xsampa (bool): if True, `word` is X-SAMPA and is converted to IPA
+                           first
 
         Returns:
-            list: a list of lists of '+'/'-'/'0' or 1/-1/0
+            list[list[str]] | list[list[int]]: a list of lists of '+'/'-'/'0'
+                                               or 1/-1/0
         """
         if xsampa:
             word = self.xsampa.convert(word)

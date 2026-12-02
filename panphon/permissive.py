@@ -1,7 +1,12 @@
+# mypy: allow-redefinition
+# (several functions rebind a parameter/local to a value of a different type)
 
 import copy
 import os.path
+import sys
+from collections.abc import Iterable, Iterator, Mapping
 from importlib.resources import files
+from typing import TYPE_CHECKING, NoReturn
 
 import regex as re
 
@@ -16,12 +21,38 @@ from .feature_systems import (
     validate_feature_names,
 )
 
+if TYPE_CHECKING:
+    if sys.version_info >= (3, 11):
+        from importlib.resources.abc import Traversable
+    else:
+        from importlib.abc import Traversable
 
-def flip(s):
+
+def flip(s: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Swap the two elements of each pair in `s`.
+
+    Args:
+        s (Iterable[tuple[str, str]]): pairs such as (value, feature) tuples
+
+    Returns:
+        list[tuple[str, str]]: the pairs with their elements swapped
+    """
     return [(b, a) for (a, b) in s]
 
 
-def update_ft_set(seg, dia):
+def update_ft_set(
+    seg: Iterable[tuple[str, str]], dia: Mapping[str, str]
+) -> list[tuple[str, str]]:
+    """Apply the feature changes of a diacritic to a segment.
+
+    Args:
+        seg (Iterable[tuple[str, str]]): (value, feature) tuples of the segment
+        dia (Mapping[str, str]): mapping from feature names to the values the
+                                 diacritic assigns to them
+
+    Returns:
+        list[tuple[str, str]]: (value, feature) tuples of the modified segment
+    """
     seg = dict(flip(seg))
     seg.update(dia)
     return flip(set(seg.items()))
@@ -38,12 +69,12 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
     def __init__(
         self,
         system: str | FeatureSystem = DEFAULT_SYSTEM,
-        feature_model="strict",
-        ipa_bases=os.path.join("data", "ipa_bases.csv"),
-        dias=os.path.join("data", "diacritic_definitions.yml"),
+        feature_model: str = "strict",
+        ipa_bases: str = os.path.join("data", "ipa_bases.csv"),
+        dias: str = os.path.join("data", "diacritic_definitions.yml"),
         *,
         feature_set: str | None = None,
-    ):
+    ) -> None:
         """Construct a PermissiveFeatureTable object
 
         Args:
@@ -91,8 +122,11 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
 
         return bases, names
 
-    def _read_dias(self, dias):
-        prefix, postfix = {}, {}
+    def _read_dias(
+        self, dias: "Traversable"
+    ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+        prefix: dict[str, dict[str, str]] = {}
+        postfix: dict[str, dict[str, str]] = {}
         with dias.open('r', encoding='utf-8') as f:
             defs = yaml.load(f.read(), Loader=yaml.FullLoader)
             for dia in defs['diacritics']:
@@ -105,7 +139,12 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                     postfix[dia['marker']] = dia['content']
         return prefix, postfix
 
-    def _compile_seg_regexes(self, bases, prefix, postfix):
+    def _compile_seg_regexes(
+        self,
+        bases: Mapping[str, set[tuple[str, str]]],
+        prefix: Mapping[str, Mapping[str, str]],
+        postfix: Mapping[str, Mapping[str, str]],
+    ) -> tuple[re.Pattern, re.Pattern, re.Pattern]:
         pre_jnd = '|'.join(prefix.keys())
         post_jnd = '|'.join(postfix.keys())
         bases_jnd = '|'.join(bases.keys())
@@ -116,11 +155,14 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         )
         return re.compile(pre_re), re.compile(post_re), re.compile(seg_re)
 
-    def _build_seg_regex(self):
+    def _build_seg_regex(self) -> re.Pattern:
         return self.seg_regex
 
-    def fts(self, segment):
-        """Return features corresponding to segment as list of (value,
+    # Returns a set (or None), unlike FeatureTable.fts, which returns a list.
+    def fts(  # type: ignore[override]
+        self, segment: str
+    ) -> set[tuple[str, str]] | None:
+        """Return features corresponding to segment as set of (value,
         feature) tuples
 
         Args:
@@ -128,8 +170,9 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                                Unicode string
 
         Returns:
-            list: None if `segment` cannot be parsed; otherwise, a list of the
-                  features of `segment` as (value, feature) pairs
+            set[tuple[str, str]] | None: None if `segment` cannot be parsed;
+                  otherwise, a set of the features of `segment` as (value,
+                  feature) pairs
         """
         match = self.seg_regex.match(segment)
         if match:
@@ -146,17 +189,20 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         else:
             return None
 
-    def fts_match(self, fts_mask, segment):
+    # Unlike FeatureTable.fts_match, `segment` may not be None.
+    def fts_match(  # type: ignore[override]
+        self, fts_mask: Iterable[tuple[str, str]], segment: str
+    ) -> bool | None:
         """Evaluates whether a set of features 'match' a segment (are a subset
         of that segment's features)
 
         Args:
-            fts_mask (list): list of (value, feature)
-                             tuples segment (str):
-            IPA string corresponding to segment
-                            (consonant or vowel)
+            fts_mask (Iterable[tuple[str, str]]): (value, feature) tuples
+            segment (str): IPA string corresponding to segment (consonant or
+                           vowel)
+
         Returns:
-            bool: None if `segment` cannot be parsed; True if the feature
+            bool | None: None if `segment` cannot be parsed; True if the feature
                 values of `fts_mask` are a subset of those for `segment`
         """
         fts_seg = self.fts(segment)
@@ -166,7 +212,8 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         else:
             return None
 
-    def longest_one_seg_prefix(self, word):
+    # Unlike FeatureTable.longest_one_seg_prefix, takes no `normalize` flag.
+    def longest_one_seg_prefix(self, word: str) -> str:  # type: ignore[override]
         """Return longest IPA Unicode prefix of `word`
 
         Args:
@@ -181,7 +228,7 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         else:
             return ''
 
-    def seg_known(self, segment):
+    def seg_known(self, segment: str) -> bool:
         """Return True if the segment is valid
 
         Args:
@@ -196,7 +243,7 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         else:
             return False
 
-    def filter_segs(self, segs):
+    def filter_segs(self, segs: list[str]) -> list[str]:
         """Given list of strings, return only those which are valid segments.
 
         Args:
@@ -207,7 +254,15 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                   definitions of bases and diacritics/modifiers known to the
                   object
         """
-        def whole_seg(seg):
+        def whole_seg(seg: str) -> bool:
+            """Return True if all of `seg` parses as a single segment.
+
+            Args:
+                seg (str): candidate segment
+
+            Returns:
+                bool: True if `seg` is exactly one valid segment
+            """
             m = self.seg_regex.match(seg)
             if m and m.group(0) == seg:
                 return True
@@ -215,8 +270,27 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                 return False
         return list(filter(whole_seg, segs))
 
-    def segment_word_segments(self, word):
-        def n2s(s):
+    def segment_word_segments(
+        self, word: str
+    ) -> Iterator[tuple[str, str, str]]:
+        """Split each segment of `word` into prefix, base, and postfix.
+
+        Args:
+            word (str): word as IPA string
+
+        Returns:
+            Iterator[tuple[str, str, str]]: one (prefixed diacritics, base,
+                postfixed diacritics) tuple per segment found in `word`
+        """
+        def n2s(s: str | None) -> str:
+            """Return `s`, or the empty string if `s` is None.
+
+            Args:
+                s (str | None): string or None
+
+            Returns:
+                str: `s`, or '' if `s` is None
+            """
             if s is None:
                 return ''
             else:
@@ -227,7 +301,15 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                 for m in self.seg_regex.finditer(word))
 
     @property
-    def all_segs_matching_fts(self):
+    def all_segs_matching_fts(self) -> NoReturn:
+        """Not supported by PermissiveFeatureTable.
+
+        Its segment inventory is open-ended (bases combined with any
+        diacritics), so it cannot be enumerated.
+
+        Raises:
+            AttributeError: always
+        """
         raise AttributeError(
             "'PermissiveFeatureTable' object has no attribute " +
             "'all_segs_matching_fts'"

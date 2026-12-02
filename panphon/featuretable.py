@@ -3,9 +3,10 @@
 import collections
 import csv
 import unicodedata
+from collections.abc import Sequence
 from functools import reduce
 from importlib.resources import files
-from typing import List, Dict, Tuple
+from typing import Any, List, Dict, Tuple, cast
 
 import numpy
 import pandas as pd
@@ -17,22 +18,44 @@ from .segment import Segment, parse_feature_string
 
 
 class SegmentSorter:
+    """Lazily sort a list of (IPA, Segment) pairs by their numeric feature vectors.
+
+    Note that the list passed in is sorted in place.
+
+    Args:
+        segments (List[Tuple[str, Segment]]): (IPA string, Segment) pairs
+    """
+
     def __init__(self, segments: List[Tuple[str, Segment]]) -> None:
         self._segments = segments
         self._sorted = False
 
     @property
     def segments(self) -> List[Tuple[str, Segment]]:
+        """The segments, sorted by numeric feature vector on first access.
+
+        Returns:
+            List[Tuple[str, Segment]]: sorted (IPA string, Segment) pairs
+        """
         if not self._sorted:
             self.sort_segments()
         return self._segments
 
     def sort_segments(self) -> None:
+        """Sort the segments in place by numeric feature vector."""
         self._segments.sort(key=self.segment_key)
         self._sorted = True
 
     @staticmethod
     def segment_key(segment_tuple: Tuple[str, Segment]) -> Tuple[int, ...]:
+        """Return the sort key for an (IPA, Segment) pair.
+
+        Args:
+            segment_tuple (Tuple[str, Segment]): an (IPA string, Segment) pair
+
+        Returns:
+            Tuple[int, ...]: the numeric feature values of the Segment
+        """
         return tuple(segment_tuple[1].numeric())
 
 
@@ -77,6 +100,14 @@ class FeatureTable(object):
 
     @staticmethod
     def normalize(data: str) -> str:
+        """Return the NFD Unicode normalization of a string
+
+        Args:
+            data (str): string to be normalized
+
+        Returns:
+            str: NFD-normalized version of `data`
+        """
         return unicodedata.normalize("NFD", data)
 
     def _read_bases(
@@ -87,7 +118,12 @@ class FeatureTable(object):
         df["ipa"] = df["ipa"].apply(self.normalize)
         df[self.names] = df[self.names].map(lambda x: spec_to_int[x])
         segments = [
-            (row["ipa"], Segment(self.names, row[1:].to_dict(), weights=weights))
+            (
+                row["ipa"],
+                Segment(
+                    self.names, cast(dict[str, int], row[1:].to_dict()), weights=weights
+                ),
+            )
             for (_, row) in df.iterrows()
         ]
         return segments, dict(segments)
@@ -96,8 +132,8 @@ class FeatureTable(object):
         segs = sorted(self.seg_dict.keys(), key=lambda x: len(x), reverse=True)
         return re.compile(r"(?P<all>{})".format("|".join(map(re.escape, segs))))
 
-    def _build_seg_trie(self) -> dict:
-        trie: dict = {}
+    def _build_seg_trie(self) -> dict[str | None, Any]:
+        trie: dict[str | None, Any] = {}
         for seg in self.seg_dict.keys():
             node = trie
             for char in seg:
@@ -107,8 +143,8 @@ class FeatureTable(object):
             node[self.TRIE_LEAF_MARKER] = None
         return trie
 
-    def _build_canonical_phonemes(self, fn="canonical_phonemes.csv") -> List[str]:
-        phonemes = []
+    def _build_canonical_phonemes(self, fn: str = "canonical_phonemes.csv") -> List[str]:
+        phonemes: list[str] = []
         with files("panphon").joinpath("data").joinpath(fn).open(encoding="utf-8") as f:
             reader = csv.reader(f)
             for row in reader:
@@ -116,7 +152,7 @@ class FeatureTable(object):
         return phonemes
 
     @staticmethod
-    def _vector_to_hash(vector: tuple) -> int:
+    def _vector_to_hash(vector: tuple[int, ...]) -> int:
         """Convert a feature vector to a hashable key.
 
         Args:
@@ -174,6 +210,16 @@ class FeatureTable(object):
         return hash_table
 
     def fts(self, ipa: str, normalize: bool = True) -> Segment:
+        """Return the Segment object corresponding to an IPA segment
+
+        Args:
+            ipa (str): IPA segment (consonant or vowel)
+            normalize (bool): whether to pre-normalize the segment
+
+        Returns:
+            Segment: the features of `ipa`; if `ipa` is not in the database, a
+                     Segment in which every feature is 0
+        """
         if normalize:
             ipa = FeatureTable.normalize(ipa)
         if ipa in self.seg_dict:
@@ -219,7 +265,7 @@ class FeatureTable(object):
             word = FeatureTable.normalize(word)
         return self._segs(word, include_invalid=False, normalize=normalize)
 
-    def validate_word(self, word: str, normalize: bool = True):
+    def validate_word(self, word: str, normalize: bool = True) -> bool:
         """Returns True if `word` consists exhaustively of valid IPA segments
 
         Args:
@@ -303,7 +349,7 @@ class FeatureTable(object):
             segment = FeatureTable.normalize(segment)
         return segment in self.seg_dict
 
-    def segs_safe(self, word: str, normalize: bool = True):
+    def segs_safe(self, word: str, normalize: bool = True) -> list[str]:
         """Return a list of segments (as strings) from a word
 
         Characters that are not valid segments are included in the list as
@@ -402,6 +448,15 @@ class FeatureTable(object):
         """
 
         def matches_fts(seg: Segment, fts_dict: dict[str, int]) -> bool:
+            """Return `True` if `seg` has every feature value in `fts_dict`
+
+            Args:
+                seg (Segment): segment to test
+                fts_dict (dict): mapping from feature names to values
+
+            Returns:
+                bool: `True` if `seg` matches `fts_dict`
+            """
             return all(seg.data.get(k, 0) == v for k, v in fts_dict.items())
 
         return all(matches_fts(self.fts(s, normalize), fts) for s in inv)
@@ -422,6 +477,15 @@ class FeatureTable(object):
         """
 
         def matches_fts(seg: Segment, fts_dict: dict[str, int]) -> bool:
+            """Return `True` if `seg` has every feature value in `fts_dict`
+
+            Args:
+                seg (Segment): segment to test
+                fts_dict (dict): mapping from feature names to values
+
+            Returns:
+                bool: `True` if `seg` matches `fts_dict`
+            """
             return all(seg.data.get(k, 0) == v for k, v in fts_dict.items())
 
         return any(matches_fts(self.fts(s, normalize), fts) for s in inv)
@@ -444,6 +508,15 @@ class FeatureTable(object):
         """
 
         def matches_fts(seg: Segment, fts_dict: dict[str, int]) -> bool:
+            """Return `True` if `seg` has every feature value in `fts_dict`
+
+            Args:
+                seg (Segment): segment to test
+                fts_dict (dict): mapping from feature names to values
+
+            Returns:
+                bool: `True` if `seg` matches `fts_dict`
+            """
             return all(seg.data.get(k, 0) == v for k, v in fts_dict.items())
 
         inv_segs: filter = filter(
@@ -463,7 +536,7 @@ class FeatureTable(object):
         feature mask.
 
         Args:
-            fts (dict): feature mask given as a set of (value, feature) tuples
+            fts (dict): feature mask mapping feature names to values
             inv (list): inventory of segments (as Unicode IPA strings)
             normalize (bool): whether to pre-normalize the segments
 
@@ -472,6 +545,15 @@ class FeatureTable(object):
         """
 
         def matches_fts(seg: Segment, fts_dict: dict[str, int]) -> bool:
+            """Return `True` if `seg` has every feature value in `fts_dict`
+
+            Args:
+                seg (Segment): segment to test
+                fts_dict (dict): mapping from feature names to values
+
+            Returns:
+                bool: `True` if `seg` matches `fts_dict`
+            """
             return all(seg.data.get(k, 0) == v for k, v in fts_dict.items())
 
         return len(
@@ -504,6 +586,15 @@ class FeatureTable(object):
         else:
 
             def matches_pattern(seg: Segment, pattern: dict[str, int]) -> bool:
+                """Return `True` if `seg` has every feature value in `pattern`
+
+                Args:
+                    seg (Segment): segment to test
+                    pattern (dict): mapping from feature names to values
+
+                Returns:
+                    bool: `True` if `seg` matches `pattern`
+                """
                 return all(seg.data.get(k, 0) == v for k, v in pattern.items())
 
             if all(matches_pattern(s, p) for s, p in zip(segs, pat)):
@@ -511,7 +602,9 @@ class FeatureTable(object):
             else:
                 return None
 
-    def match_pattern_seq(self, pat, const, normalize=True):
+    def match_pattern_seq(
+        self, pat: list[dict[str, int]], const: list[str], normalize: bool = True
+    ) -> bool:
         """Implements limited pattern matching. Matches just in case pattern is
         the same length (in segments) as the constituent and each of the
         segments in the pattern is a featural subset of the corresponding
@@ -533,15 +626,24 @@ class FeatureTable(object):
         else:
 
             def matches_pattern(seg: Segment, pattern: dict[str, int]) -> bool:
+                """Return `True` if `seg` has every feature value in `pattern`
+
+                Args:
+                    seg (Segment): segment to test
+                    pattern (dict): mapping from feature names to values
+
+                Returns:
+                    bool: `True` if `seg` matches `pattern`
+                """
                 return all(seg.data.get(k, 0) == v for k, v in pattern.items())
 
             return all(matches_pattern(s, p) for s, p in zip(segs, pat))
 
-    def all_segs_matching_fts(self, ft_mask):
+    def all_segs_matching_fts(self, ft_mask: dict[str, int]) -> list[str]:
         """Return segments matching a feature mask, a dict of features
 
         Args:
-            ft_mask (list): feature mask dict, e.g. {'voi': -1, 'cont': 1}.
+            ft_mask (dict): feature mask dict, e.g. {'voi': -1, 'cont': 1}.
 
         Returns:
             list: segments matching `ft_mask`, sorted in reverse order by length
@@ -549,7 +651,7 @@ class FeatureTable(object):
         matching_segs = [ipa for (ipa, fts) in self.segments if fts >= ft_mask]
         return sorted(matching_segs, key=lambda x: len(x), reverse=True)
 
-    def compile_regex_from_str(self, pat):
+    def compile_regex_from_str(self, pat: str) -> re.Pattern:
         """Given a string describing features masks for a sequence of segments,
         return a compiled regex matching the corresponding strings.
 
@@ -568,13 +670,13 @@ class FeatureTable(object):
         regexp = "".join(seg_res)
         return re.compile(regexp)
 
-    def segment_to_vector(self, seg, normalize=True):
+    def segment_to_vector(self, seg: str, normalize: bool = True) -> list[str]:
         """Given a Unicode IPA segment, return a list of feature specificiations
         in canonical order.
 
         Args:
             seg (str): IPA consonant or vowel
-            normalize: whether to pre-normalize the segment
+            normalize (bool): whether to pre-normalize the segment
 
         Returns:
             list: feature specifications ('+'/'-'/'0') in the order from
@@ -582,7 +684,19 @@ class FeatureTable(object):
         """
         return self.fts(seg, normalize).strings()
 
-    def standardize_tones(self, word, nonstandard_tones=["¹", "²", "³", "⁴", "⁵"]):
+    def standardize_tones(
+        self, word: str, nonstandard_tones: list[str] = ["¹", "²", "³", "⁴", "⁵"]
+    ) -> str:
+        """Replace nonstandard tone markers with IPA tone letters
+
+        Args:
+            word (str): input word as Unicode IPA string
+            nonstandard_tones (list): 5 nonstandard tone markers, mapped in
+                                      order to ˩, ˨, ˧, ˦ and ˥
+
+        Returns:
+            str: `word` with each nonstandard tone marker replaced
+        """
         standard_tones = ["˩", "˨", "˧", "˦", "˥"]
         tone_map = dict(zip(nonstandard_tones, standard_tones))
         standardized_word = "".join(tone_map.get(char, char) for char in word)
@@ -590,12 +704,12 @@ class FeatureTable(object):
 
     def word_to_vector_list(
         self,
-        word,
-        numeric=False,
-        xsampa=False,
-        nonstandard_tones=["¹", "²", "³", "⁴", "⁵"],
-        normalize=True,
-    ):
+        word: str,
+        numeric: bool = False,
+        xsampa: bool = False,
+        nonstandard_tones: list[str] | None = ["¹", "²", "³", "⁴", "⁵"],
+        normalize: bool = True,
+    ) -> list[list[str]] | list[list[int]]:
         """Return a list of feature vectors, given a Unicode IPA word.
 
         Args:
@@ -603,10 +717,11 @@ class FeatureTable(object):
             numeric (bool): if True, return features as numeric values instead
                             of strings
             xsampa (bool): whether the word is in X-SAMPA instead of IPA
-            normalize: whether to pre-normalize the word (applies to IPA only)
-            nonstandard_tones (list): list of 5 nonstandard tones to be conveted
+            normalize (bool): whether to pre-normalize the word (applies to IPA only)
+            nonstandard_tones (list or None): list of 5 nonstandard tones to be conveted
                             to IPA tone markers.
                             The order and numbering of the tones can be changed to reflect data.
+                            If None or empty, tones are not converted.
         Returns:
             list: a list of lists of '+'/'-'/'0' or 1/-1/0
         """
@@ -616,13 +731,14 @@ class FeatureTable(object):
             word = self.standardize_tones(word, nonstandard_tones)
         segs = self.word_fts(word, normalize or xsampa)
 
+        tensor: list[list[str]] | list[list[int]]
         if numeric:
             tensor = [x.numeric() for x in segs]
         else:
             tensor = [x.strings() for x in segs]
         return tensor
 
-    def _compare_vectors(self, vector1, vector2):
+    def _compare_vectors(self, vector1: Sequence[int], vector2: Sequence[int]) -> int:
         """Compare two feature vectors digit by digit.
 
         Args:
@@ -639,7 +755,12 @@ class FeatureTable(object):
                 return 1
         return 0  # Vectors are equal
 
-    def _binary_search(self, segment_list, target, fuzzy_search=False):
+    def _binary_search(
+        self,
+        segment_list: list[tuple[str, Segment]],
+        target: Sequence[int],
+        fuzzy_search: bool = False,
+    ) -> str | None:
         """Hash-based lookup to find the segment matching the target vector.
 
         Args:
@@ -649,7 +770,7 @@ class FeatureTable(object):
                 If disabled and an exact match is not found, a None value is returned.
 
         Returns:
-            str: The IPA segment matching the target vector, or None if not found.
+            str or None: The IPA segment matching the target vector, or None if not found.
         """
         # Convert target list to tuple for hashing
         target_tuple = tuple(target)
@@ -662,7 +783,7 @@ class FeatureTable(object):
         # If fuzzy search is enabled and exact match not found, try to find closest match
         if fuzzy_search:
             # Fall back to finding the closest match by iterating through all segments
-            best_match = None
+            best_match: str | None = None
             min_distance = float("inf")
 
             for ipa, segment in self.segments:
@@ -687,11 +808,18 @@ class FeatureTable(object):
 
         return None
 
-    def vector_list_to_word(self, tensor, xsampa=False, fuzzy_search=False):
+    def vector_list_to_word(
+        self,
+        tensor: Sequence[Sequence[int]],
+        xsampa: bool = False,
+        fuzzy_search: bool = False,
+    ) -> str:
         """Return a Unicode IPA word, given a list of feature vectors.
 
         Args:
-            tensor (list): a list of lists of '+'/'-'/'0' or 1/-1/0
+            tensor (list[list[int]]): a list of numeric feature vectors (lists
+                of 1/-1/0), as returned by `word_to_vector_list(...,
+                numeric=True)`
             xsampa (bool): whether to return the word in X-SAMPA instead of IPA
             fuzzy_search (bool): whether to search for the closest vector match if an exact match is not found.
                 If disabled and an exact match is not found, a `ValueError` is raised.

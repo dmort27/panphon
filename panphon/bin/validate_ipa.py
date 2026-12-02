@@ -53,7 +53,7 @@ class Validator(object):
                 pos += 1
 
 
-def main():
+def main() -> None:
     """Entry point for the validate_ipa script."""
     Validator(sys.stdin)
 

@@ -155,3 +155,50 @@ class TestXSampa(unittest.TestCase):
 
     def test_feature_edit_distance(self):
         self.assertEqual(self.dist.feature_edit_distance("p_h", "p", xsampa=True), 1 / dim)
+
+
+class TestDistanceRegressions(unittest.TestCase):
+    def setUp(self):
+        self.dist = distance.Distance()
+
+    def test_xsampa_flag_positional_and_keyword(self):
+        ipa = self.dist.feature_edit_distance('tʰi', 'pi')
+        self.assertEqual(self.dist.feature_edit_distance('t_hi', 'pi', True), ipa)
+        self.assertEqual(self.dist.feature_edit_distance('t_hi', 'pi', xsampa=True), ipa)
+
+    def test_feature_error_rate_xsampa(self):
+        self.assertEqual(self.dist.feature_error_rate(['t_hi'], ['pi'], xsampa=True),
+                         self.dist.feature_error_rate(['tʰi'], ['pi']))
+
+    def test_decorated_methods_keep_metadata(self):
+        for name in ('feature_edit_distance', 'jt_hamming_feature_edit_distance_div_maxlen'):
+            method = getattr(distance.Distance, name)
+            self.assertEqual(method.__name__, name)
+            self.assertIn('Args:', method.__doc__)
+
+    def test_div_maxlen_of_empty_strings_is_zero(self):
+        for name in dir(self.dist):
+            if name.endswith('_div_maxlen'):
+                with self.subTest(method=name):
+                    self.assertEqual(getattr(self.dist, name)('', ''), 0)
+
+    def test_dolgo_prime_with_every_feature_model(self):
+        expected = self.dist.dolgo_prime_distance('pʰat', 'bad')
+        for feature_model in ('strict', 'permissive'):
+            with self.subTest(feature_model=feature_model):
+                d = distance.Distance(feature_model=feature_model)
+                self.assertEqual(d.dolgo_prime_distance('pʰat', 'bad'), expected)
+
+    def test_min_edit_distance_on_strings(self):
+        def unit(_):
+            return 1
+
+        def sub(a, b):
+            return 0 if a == b else 1
+
+        self.assertEqual(self.dist.min_edit_distance(unit, unit, sub, '', 'kitten', 'sitting'), 3)
+        self.assertEqual(self.dist.min_edit_distance(unit, unit, sub, '', '', 'abc'), 3)
+        self.assertEqual(self.dist.min_edit_distance(unit, unit, sub, '', 'abc', ''), 3)
+
+    def test_levenshtein_distance_returns_int(self):
+        self.assertIs(type(self.dist.levenshtein_distance('kitten', 'sitting')), int)

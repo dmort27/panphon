@@ -1,7 +1,8 @@
 import os.path
-from functools import cached_property, partial
+from collections.abc import Callable, Sequence
+from functools import cached_property, partial, wraps
 from importlib.resources import files
-from typing import Callable, Any, Dict
+from typing import Any, TypeVar, cast
 
 import editdistance
 import numpy as np
@@ -16,29 +17,67 @@ from .feature_systems import (
 )
 from .segment import parse_feature_string
 
+F = TypeVar('F', bound=Callable[..., Any])
+T = TypeVar('T')
 
-def zerodiviszero(f: Callable) -> Callable:
+
+def _unit_cost(_: object) -> int:
+    return 1
+
+
+def _quarter_cost(_: object) -> float:
+    return 0.25
+
+
+def zerodiviszero(f: F) -> F:
+    """Decorate a distance method so that it returns 0 instead of dividing by zero.
+
+    Args:
+        f (Callable): method that may raise ZeroDivisionError (e.g. when
+            normalizing by the length of two empty strings)
+
+    Returns:
+        Callable: wrapped method
+    """
+    @wraps(f)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             return f(*args, **kwargs)
         except ZeroDivisionError:
             return 0
-    return wrapper
+    return cast(F, wrapper)
 
 
-def xsampaopt(f: Callable) -> Callable:
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if 'xsampa' in kwargs and kwargs['xsampa']:
-            self, source, target = args
-            source = self.xs.convert(source)
-            target = self.xs.convert(target)
-            args = (self, source, target)
-        return f(*args, **kwargs)
-    return wrapper
+def xsampaopt(f: F) -> F:
+    """Decorate a `Distance` method so that it accepts X-SAMPA input.
+
+    The wrapped method takes `(source, target, xsampa=False)`; if `xsampa` is
+    true (passed positionally or by keyword), `source` and `target` are
+    converted from X-SAMPA to IPA before the method is called.
+
+    Args:
+        f (Callable): method taking `(self, source, target)`
+
+    Returns:
+        Callable: wrapped method
+    """
+    @wraps(f)
+    def wrapper(self: "Distance", source: str, target: str, xsampa: bool = False) -> Any:
+        if xsampa:
+            source, target = self.xs.convert(source), self.xs.convert(target)
+        return f(self, source, target)
+    return cast(F, wrapper)
 
 
-def ftstr2dict(ftstr: str) -> Dict[str, int]:
-    """Parse a feature string such as '[+son -syl]'; see `parse_feature_string`."""
+def ftstr2dict(ftstr: str) -> dict[str, int]:
+    """Parse a feature string such as '[+son -syl]'; see `parse_feature_string`.
+
+    Args:
+        ftstr (str): feature specification string
+
+    Returns:
+        dict[str, int]: mapping from feature names to -1, 0, or 1
+    """
     return parse_feature_string(ftstr)
 
 
@@ -75,7 +114,7 @@ class Distance(object):
         self.xs = xsampa.XSampa()
 
     @cached_property
-    def dolgo_prime(self):
+    def dolgo_prime(self) -> list[tuple[dict[str, int], str]]:
         """Dolgopolsky prime classes as (feature_mask, label) tuples.
 
         Raises
@@ -92,7 +131,9 @@ class Distance(object):
             return self.fm
         return featuretable.FeatureTable(system=self.fm.system)
 
-    def _dolgopolsky_prime(self, filename=os.path.join('data', 'dolgopolsky_prime.yml')):
+    def _dolgopolsky_prime(
+        self, filename: str = os.path.join('data', 'dolgopolsky_prime.yml')
+    ) -> list[tuple[dict[str, int], str]]:
         """Read Dolgopolsky classes and construct function cascade.
 
         Parameters
@@ -119,7 +160,7 @@ class Distance(object):
         )
         return rules
 
-    def map_to_dolgo_prime(self, s):
+    def map_to_dolgo_prime(self, s: str) -> str:
         """Map string to Dolgopolsky prime classes.
 
         Parameters
@@ -133,15 +174,15 @@ class Distance(object):
             Word with all segments collapsed to Dolgopolsky prime classes.
         """
         segs = []
-        for seg in self.fm.seg_regex.finditer(s):
-            fts = self.fm.fts(seg.group(0))
+        for seg in self._segmenter.seg_regex.finditer(s):
+            fts = self._segmenter.fts(seg.group(0))
             for mask, label in self.dolgo_prime:
                 if fts >= mask:
                     segs.append(label)
                     break
         return ''.join(segs)
 
-    def levenshtein_distance(self, source, target):
+    def levenshtein_distance(self, source: str, target: str) -> int:
         """Compute Levenshtein distance using NumPy arrays.
 
         Slow implementation of Levenshtein distance using NumPy arrays.
@@ -166,25 +207,25 @@ class Distance(object):
             return len(source)
         # We call tuple() to force strings to be used as sequences
         # ('c', 'a', 't', 's') - numpy uses them as values by default.
-        source = np.array(tuple(source))
-        target = np.array(tuple(target))
+        src = np.array(tuple(source))
+        tgt = np.array(tuple(target))
         # We use a dynamic programming algorithm, but with the
         # added optimization that we only need the last two rows
         # of the matrix.
-        previous_row = np.arange(target.size + 1)
-        for s in source:
+        previous_row = np.arange(tgt.size + 1)
+        for s in src:
             # Insertion (target grows longer than source):
             current_row = previous_row + 1
             # Substitution or matching:
             # Target and source items are aligned, and either
             # are different (cost of 1), or are the same (cost of 0).
-            current_row[1:] = np.minimum(current_row[1:], np.add(previous_row[:-1], target != s))
+            current_row[1:] = np.minimum(current_row[1:], np.add(previous_row[:-1], tgt != s))
             # Deletion (target grows shorter than source):
             current_row[1:] = np.minimum(current_row[1:], current_row[0:-1] + 1)
             previous_row = current_row
-        return previous_row[-1]
+        return int(previous_row[-1])
 
-    def fast_levenshtein_distance(self, source, target):
+    def fast_levenshtein_distance(self, source: str, target: str) -> int:
         """Compute Levenshtein distance using fast implementation.
 
         Wrapper for the distance function in the editdistance module.
@@ -204,7 +245,8 @@ class Distance(object):
         """
         return int(editdistance.eval(source, target))
 
-    def fast_levenshtein_distance_div_maxlen(self, source, target):
+    @zerodiviszero
+    def fast_levenshtein_distance_div_maxlen(self, source: str, target: str) -> float:
         """Compute normalized Levenshtein distance.
 
         Levenshtein distance divided by maximum length of the two words.
@@ -226,7 +268,7 @@ class Distance(object):
         maxlen = max(len(source), len(target))
         return int(editdistance.eval(source, target)) / maxlen
 
-    def dolgo_prime_distance(self, source, target):
+    def dolgo_prime_distance(self, source: str, target: str) -> int:
         """Compute Levenshtein distance using Dolgopolsky prime classes.
 
         `source` and `target` are converted to Dolgopolsky prime equivalence 
@@ -252,7 +294,7 @@ class Distance(object):
 
     @zerodiviszero
     @xsampaopt
-    def dolgo_prime_distance_div_maxlen(self, source, target, xsampa=False):
+    def dolgo_prime_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """Levenshtein distance using D' classes, normalized by max length
 
         `source` and `target` are converted to dolgopolsky' equivalence classes
@@ -264,6 +306,7 @@ class Distance(object):
         Args:
             source (str): source word
             target (str): target word
+            xsampa (bool): source and target are X-SAMPA
 
         Returns:
             int: minimum number of Levenshtein edits required to get from
@@ -274,46 +317,84 @@ class Distance(object):
         maxlen = max(len(source), len(target))
         return self.fast_levenshtein_distance(source, target) / maxlen
 
-    def min_edit_distance(self, del_cost, ins_cost, sub_cost, start, source, target):
-        """Return minimum edit distance, parameterized, slow
+    def min_edit_distance(
+        self,
+        del_cost: Callable[[T], float],
+        ins_cost: Callable[[T], float],
+        sub_cost: Callable[[T, T], float],
+        start: Sequence[T],
+        source: Sequence[T],
+        target: Sequence[T],
+    ) -> float:
+        """Return the minimum edit distance with parameterized edit costs.
+
+        Deletion and insertion costs are computed once per element, and only
+        two rows of the dynamic-programming table are kept in memory.
 
         Args:
-            del_cost (function): cost function for deletion
-            ins_cost (function): cost function for insertion
-            sub_cost (function): cost function for substitution
-            start (sequence): start symbol: string for strings, list for lists,
-                              list of list for list of lists
-            source (sequence): source string/sequence of feature vectors
-            target (sequence): target string/sequence of feature vectors
+            del_cost (Callable[[T], float]): cost function for deletion
+            ins_cost (Callable[[T], float]): cost function for insertion
+            sub_cost (Callable[[T, T], float]): cost function for substitution
+            start (Sequence[T]): unused; retained for backward compatibility
+            source (Sequence[T]): source string/sequence of feature vectors
+            target (Sequence[T]): target string/sequence of feature vectors
 
         Returns:
-            Number: minimum edit distance from source to target, with edit costs
-                    as defined
+            float: minimum edit distance from source to target, with edit costs
+                   as defined (an int if all costs are ints)
         """
-        # Get lengths of source and target
-        n, m = len(source), len(target)
-        source, target = start + source, start + target
-        # Create "matrix"
-        d = []
-        for i in range(n + 1):
-            d.append((m + 1) * [None])
-        # Initialize "matrix"
-        d[0][0] = 0
-        for i in range(1, n + 1):
-            d[i][0] = d[i - 1][0] + del_cost(source[i])
-        for j in range(1, m + 1):
-            d[0][j] = d[0][j - 1] + ins_cost(target[j])
-        # Recurrence relation
-        for i in range(1, n + 1):
-            for j in range(1, m + 1):
-                d[i][j] = min([
-                    d[i - 1][j] + del_cost(source[i]),
-                    d[i - 1][j - 1] + sub_cost(source[i], target[j]),
-                    d[i][j - 1] + ins_cost(target[j]),
-                ])
-        return d[n][m]
+        del_costs = [del_cost(s) for s in source]
+        ins_costs = [ins_cost(t) for t in target]
+        previous: list[float] = [0]
+        for cost in ins_costs:
+            previous.append(previous[-1] + cost)
+        for s, del_s in zip(source, del_costs):
+            current = [previous[0] + del_s]
+            for j, t in enumerate(target):
+                current.append(min(
+                    previous[j + 1] + del_s,
+                    previous[j] + sub_cost(s, t),
+                    current[j] + ins_costs[j],
+                ))
+            previous = current
+        return previous[-1]
 
-    def feature_difference(self, ft1, ft2):
+    def _vector_edit_distance(
+        self,
+        source: str,
+        target: str,
+        del_cost: Callable[[list[int]], float],
+        ins_cost: Callable[[list[int]], float],
+        sub_cost: Callable[[list[int], list[int]], float],
+        div_maxlen: bool = False,
+    ) -> float:
+        """Edit distance between the numeric feature vectors of two IPA strings.
+
+        Args:
+            source (str): source string
+            target (str): target string
+            del_cost (Callable[[list[int]], float]): deletion cost of a vector
+            ins_cost (Callable[[list[int]], float]): insertion cost of a vector
+            sub_cost (Callable[[list[int], list[int]], float]): substitution
+                cost of a pair of vectors
+            div_maxlen (bool): divide the distance by the number of segments
+                in the longer of `source` and `target`
+
+        Returns:
+            float: the (optionally normalized) edit distance
+
+        Raises:
+            ZeroDivisionError: if `div_maxlen` is true and both strings
+                contain no segments
+        """
+        src = cast(list[list[int]], self.fm.word_to_vector_list(source, numeric=True))
+        tgt = cast(list[list[int]], self.fm.word_to_vector_list(target, numeric=True))
+        dist = self.min_edit_distance(del_cost, ins_cost, sub_cost, [], src, tgt)
+        if div_maxlen:
+            return dist / max(len(src), len(tgt))
+        return dist
+
+    def feature_difference(self, ft1: int, ft2: int) -> float:
         """Given two feature values, return the difference divided by 2 *deprecated*
 
         Args:
@@ -325,7 +406,7 @@ class Distance(object):
         """
         return abs(ft1 - ft2) / 2
 
-    def unweighted_deletion_cost(self, v1, gl_wt=1.0):
+    def unweighted_deletion_cost(self, v1: list[int], gl_wt: float = 1.0) -> float:
         """Return cost of deleting segment corresponding to feature vector
 
         Features are not weighted; features specified as '0' add 0.5 to the raw
@@ -334,16 +415,16 @@ class Distance(object):
 
         Args:
             v1 (list): vector of feature values
-            global_weight (Number): global weighting factor
+            gl_wt (float): global weighting factor
 
         Returns:
             float: sum of feature costs divided by the number of features and
                    multiplied by a global weighting factor
         """
         assert isinstance(v1, list)
-        return sum(map(lambda x: 0.5 if x == 0 else 1, v1)) / len(v1) * gl_wt
+        return self.unweighted_insertion_cost(v1, gl_wt)
 
-    def unweighted_substitution_cost(self, v1, v2):
+    def unweighted_substitution_cost(self, v1: Sequence[int], v2: Sequence[int]) -> float:
         """Given two feature vectors, return the difference
 
         Args:
@@ -356,7 +437,7 @@ class Distance(object):
         """
         return sum([abs(ft1 - ft2) / 2 for (ft1, ft2) in zip(v1, v2)]) / len(v1)
 
-    def unweighted_insertion_cost(self, v1, gl_wt=1.0):
+    def unweighted_insertion_cost(self, v1: Sequence[int], gl_wt: float = 1.0) -> float:
         """Return cost of inserting segment corresponding to feature vector
 
         Features are not weighted; features with the value '0' add 0.5 to the
@@ -365,7 +446,7 @@ class Distance(object):
 
         Args:
             v1 (list): vector of feature values
-            global_weight (Number): global weighting factor
+            gl_wt (float): global weighting factor
 
         Returns:
             float: sum of the costs of inserting each of the features in `v1`
@@ -375,7 +456,7 @@ class Distance(object):
         return sum(map(lambda x: 0.5 if x == 0 else 1, v1)) / len(v1) * gl_wt
 
     @xsampaopt
-    def feature_edit_distance(self, source, target, xsampa=False):
+    def feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with equally-weighed features.
 
         All articulatory features are given equal weight. The distance between
@@ -385,21 +466,19 @@ class Distance(object):
         Args:
             source (str): source string
             target (str): target string
+            xsampa (bool): source and target are X-SAMPA
 
         Returns:
             float: feature edit distance with equally-weighed features an insdel
                    costs set so insdel operations cost as much, roughly, as
                    substituting a whole segment
         """
-        return self.min_edit_distance(self.unweighted_deletion_cost,
-                                      self.unweighted_insertion_cost,
-                                      self.unweighted_substitution_cost,
-                                      [[]],
-                                      self.fm.word_to_vector_list(source, numeric=True),
-                                      self.fm.word_to_vector_list(target, numeric=True))
+        return self._vector_edit_distance(
+            source, target, self.unweighted_deletion_cost, self.unweighted_insertion_cost, self.unweighted_substitution_cost
+        )
 
     @xsampaopt
-    def jt_feature_edit_distance(self, source, target, xsampa=False):
+    def jt_feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with equally-weighed features.
 
         All articulatory features are given equal weight. The distance between
@@ -416,16 +495,13 @@ class Distance(object):
                    costs set so insdel operations cost 1/4 as much, roughly, as
                    substituting a whole segment
         """
-        return self.min_edit_distance(partial(self.unweighted_deletion_cost, gl_wt=0.25),
-                                      partial(self.unweighted_insertion_cost, gl_wt=0.25),
-                                      self.unweighted_substitution_cost,
-                                      [[]],
-                                      self.fm.word_to_vector_list(source, numeric=True),
-                                      self.fm.word_to_vector_list(target, numeric=True))
+        return self._vector_edit_distance(
+            source, target, partial(self.unweighted_deletion_cost, gl_wt=0.25), partial(self.unweighted_insertion_cost, gl_wt=0.25), self.unweighted_substitution_cost
+        )
 
     @zerodiviszero
     @xsampaopt
-    def feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """Like `Distance.feature_edit_distance` but normalized by maxlen
 
         Args:
@@ -440,13 +516,13 @@ class Distance(object):
 
                    Raw result is divided by the length of the longest argument
         """
-        source_len, target_len = len(self.fm.word_to_vector_list(source)), len(self.fm.word_to_vector_list(target))
-        maxlen = max(source_len, target_len)
-        return self.feature_edit_distance(source, target) / maxlen
+        return self._vector_edit_distance(
+            source, target, self.unweighted_deletion_cost, self.unweighted_insertion_cost, self.unweighted_substitution_cost, div_maxlen=True
+        )
 
     @zerodiviszero
     @xsampaopt
-    def jt_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def jt_feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """Like `Distance.feature_edit_distance` but normalized by maxlen
 
         Args:
@@ -461,11 +537,11 @@ class Distance(object):
 
                    Raw result is divided by the length of the longest argument
         """
-        source_len, target_len = len(self.fm.word_to_vector_list(source)), len(self.fm.word_to_vector_list(target))
-        maxlen = max(source_len, target_len)
-        return self.jt_feature_edit_distance(source, target) / maxlen
+        return self._vector_edit_distance(
+            source, target, partial(self.unweighted_deletion_cost, gl_wt=0.25), partial(self.unweighted_insertion_cost, gl_wt=0.25), self.unweighted_substitution_cost, div_maxlen=True
+        )
 
-    def phoneme_error_rate(self, hyp, ref):
+    def phoneme_error_rate(self, hyp: Sequence[str], ref: Sequence[str]) -> float:
         """Phoneme error rate over lists of hypothesized and reference strings.
         Calculates edit distance in terms of phonemes, instead of Unicode characters
         Normalizes by the total number of phones in the reference
@@ -478,42 +554,47 @@ class Distance(object):
             float: phoneme error rate (PER)
         """
         if hyp and ref:
-            errors = []
-            for (h, r) in zip(hyp, ref):
-                phoneme_edits = self.min_edit_distance(
-                    lambda v: 1,
-                    lambda v: 1,
-                    lambda x,y: 0 if x == y else 1,
+            errors = [
+                self.min_edit_distance(
+                    _unit_cost,
+                    _unit_cost,
+                    lambda x, y: 0 if x == y else 1,
                     [[]],
                     self._segmenter.ipa_segs(h),
-                    self._segmenter.ipa_segs(r)
+                    self._segmenter.ipa_segs(r),
                 )
-                errors.append(phoneme_edits)
-            total_phones = sum([len(self._segmenter.ipa_segs(r)) for r in ref])
-
+                for (h, r) in zip(hyp, ref)
+            ]
+            total_phones = sum(len(self._segmenter.ipa_segs(r)) for r in ref)
             return sum(errors) / total_phones
         else:
             return 0.0
 
-    def feature_error_rate(self, hyp, ref, xsampa=False):
+    def feature_error_rate(
+        self, hyp: Sequence[str], ref: Sequence[str], xsampa: bool = False
+    ) -> float:
         """Feature error rate over lists of hypothesized and reference strings.
         
         Args:
             hyp (list[str]): hypothesized strings
             ref (list[str]): reference strings
+            xsampa (bool): `hyp` and `ref` are X-SAMPA
 
         Returns:
             float: feature error rate (FER)
 
         """
         if hyp and ref:
-            errors = sum([self.feature_edit_distance(h, r) for (h, r) in zip(hyp, ref)])
-            total_phones = sum([len(self._segmenter.ipa_segs(r)) for r in ref])
+            if xsampa:
+                hyp = [self.xs.convert(h) for h in hyp]
+                ref = [self.xs.convert(r) for r in ref]
+            errors = sum(self.feature_edit_distance(h, r) for (h, r) in zip(hyp, ref))
+            total_phones = sum(len(self._segmenter.ipa_segs(r)) for r in ref)
             return errors / total_phones
         else:
             return 0.0
 
-    def hamming_substitution_cost(self, v1, v2):
+    def hamming_substitution_cost(self, v1: Sequence[object], v2: Sequence[object]) -> float:
         """Substitution cost for feature vectors computed as Hamming distance.
 
         Substitution cost for feature vectors computed as Hamming distance and
@@ -531,7 +612,7 @@ class Distance(object):
         return sum(diffs) / len(diffs)  # Booleans are cohersed to integers.
 
     @xsampaopt
-    def hamming_feature_edit_distance(self, source, target, xsampa=False):
+    def hamming_feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with equally-weighed features.
 
         All articulatory features are given equal weight. The distance between an
@@ -553,15 +634,12 @@ class Distance(object):
             float: Hamming feature edit distance between `source` and `target`
                    with high insdel costs
         """
-        return self.min_edit_distance(lambda v: 1,
-                                      lambda v: 1,
-                                      self.hamming_substitution_cost,
-                                      [[]],
-                                      self.fm.word_to_vector_list(source, numeric=True),
-                                      self.fm.word_to_vector_list(target, numeric=True))
+        return self._vector_edit_distance(
+            source, target, _unit_cost, _unit_cost, self.hamming_substitution_cost
+        )
 
     @xsampaopt
-    def jt_hamming_feature_edit_distance(self, source, target, xsampa=False):
+    def jt_hamming_feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with equally-weighed features.
 
         All articulatory features are given equal weight. The distance between an
@@ -583,16 +661,13 @@ class Distance(object):
             float: Hamming feature edit distance between `source` and `target`
                    with low insdel costs (1/4 cost of total substitution)
         """
-        return self.min_edit_distance(lambda v: 0.25,
-                                      lambda v: 0.25,
-                                      self.hamming_substitution_cost,
-                                      [[]],
-                                      self.fm.word_to_vector_list(source, numeric=True),
-                                      self.fm.word_to_vector_list(target, numeric=True))
+        return self._vector_edit_distance(
+            source, target, _quarter_cost, _quarter_cost, self.hamming_substitution_cost
+        )
 
     @zerodiviszero
     @xsampaopt
-    def hamming_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def hamming_feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """Hamming feature edit distance divded by maxlen
 
         The same as `Distance.hamming_feature_edit_distance` except that the
@@ -610,19 +685,13 @@ class Distance(object):
                    with high insdel costs, normalized by length of longest
                    argument
         """
-        source = self.fm.word_to_vector_list(source, numeric=True)
-        target = self.fm.word_to_vector_list(target, numeric=True)
-        maxlen = max(len(source), len(target))
-        raw = self.min_edit_distance(lambda v: 1,
-                                     lambda v: 1,
-                                     self.hamming_substitution_cost,
-                                     [[]],
-                                     source,
-                                     target)
-        return raw / maxlen
+        return self._vector_edit_distance(
+            source, target, _unit_cost, _unit_cost, self.hamming_substitution_cost, div_maxlen=True
+        )
 
+    @zerodiviszero
     @xsampaopt
-    def jt_hamming_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def jt_hamming_feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """Hamming feature edit distance divded by maxlen
 
         The same as `Distance.hamming_feature_edit_distance` except that the
@@ -640,16 +709,11 @@ class Distance(object):
                    with low insdel costs, normalized by length of longest
                    argument
         """
-        source = self.fm.word_to_vector_list(source, numeric=True)
-        target = self.fm.word_to_vector_list(target, numeric=True)
-        maxlen = max(len(source), len(target))
-        raw = self.min_edit_distance(lambda v: 0.25,
-                                     lambda v: 0.25,
-                                     self.hamming_substitution_cost,
-                                     [[]], source, target)
-        return raw / maxlen
+        return self._vector_edit_distance(
+            source, target, _quarter_cost, _quarter_cost, self.hamming_substitution_cost, div_maxlen=True
+        )
 
-    def weighted_feature_difference(self, w, ft1, ft2):
+    def weighted_feature_difference(self, w: float, ft1: int, ft2: int) -> float:
         """Return the weighted difference between two features *deprecated*
 
         Args:
@@ -670,12 +734,15 @@ class Distance(object):
         """
         return self.feature_difference(ft1, ft2) * w
 
-    def weighted_substitution_cost(self, v1, v2, gl_wt=1.0):
+    def weighted_substitution_cost(
+        self, v1: Sequence[int], v2: Sequence[int], gl_wt: float = 1.0
+    ) -> float:
         """Given two feature vectors, return the difference
 
         Args:
             v1 (list): feature vector
             v2 (list): feature vector
+            gl_wt (float): global weighting factor
 
         Returns:
             float: sum of weighted feature difference for each feature pair in
@@ -685,7 +752,7 @@ class Distance(object):
                     for (w, ft1, ft2)
                     in zip(self.fm.weights, v1, v2)]) * gl_wt
 
-    def weighted_insertion_cost(self, v1, gl_wt=1.0):
+    def weighted_insertion_cost(self, v1: list[int], gl_wt: float = 1.0) -> float:
         """Return cost of inserting segment corresponding to feature vector
 
         Args:
@@ -698,7 +765,7 @@ class Distance(object):
         assert isinstance(v1, list)
         return sum(self.fm.weights) * gl_wt
 
-    def weighted_deletion_cost(self, v1, gl_wt=1.0):
+    def weighted_deletion_cost(self, v1: list[int], gl_wt: float = 1.0) -> float:
         """Return cost of deleting segment corresponding to feature vector
 
         Args:
@@ -707,35 +774,10 @@ class Distance(object):
 
         Returns:
            float: sum of weights multiplied by global weight (`gl_wt`)"""
-        assert isinstance(v1, list)
-        return sum(self.fm.weights) * gl_wt
-
-    def weighted_feature_edit_distance(self, source, target, xsampa=False):
-        """String edit distance with weighted features
-
-        The cost of changine an articulatory feature is weighted according to
-        the class of the feature and the subjective probability of the
-        feature changing in phonological alternation and loanword contexts.
-        These weights are stored in `Distance.weights`.
-
-        Args:
-            source (str): source string
-            target (uniocde): target string
-            xsampa (bool): source and target are X-SAMPA
-
-        Returns:
-            float: feature weighted string edit distance between `source` and
-                   `target`
-        """
-        return self.min_edit_distance(self.weighted_deletion_cost,
-                                      self.weighted_insertion_cost,
-                                      self.weighted_substitution_cost,
-                                      [[]],
-                                      self.fm.word_to_vector_list(source, numeric=True, xsampa=xsampa),
-                                      self.fm.word_to_vector_list(target, numeric=True, xsampa=xsampa))
+        return self.weighted_insertion_cost(v1, gl_wt)
 
     @xsampaopt
-    def jt_weighted_feature_edit_distance(self, source, target, xsampa=False):
+    def weighted_feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with weighted features
 
         The cost of changine an articulatory feature is weighted according to
@@ -752,16 +794,35 @@ class Distance(object):
             float: feature weighted string edit distance between `source` and
                    `target`
         """
-        return self.min_edit_distance(partial(self.weighted_deletion_cost, gl_wt=0.25),
-                                      partial(self.weighted_insertion_cost, gl_wt=0.25),
-                                      self.weighted_substitution_cost,
-                                      [[]],
-                                      self.fm.word_to_vector_list(source, numeric=True),
-                                      self.fm.word_to_vector_list(target, numeric=True))
+        return self._vector_edit_distance(
+            source, target, self.weighted_deletion_cost, self.weighted_insertion_cost, self.weighted_substitution_cost
+        )
+
+    @xsampaopt
+    def jt_weighted_feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
+        """String edit distance with weighted features
+
+        The cost of changine an articulatory feature is weighted according to
+        the class of the feature and the subjective probability of the
+        feature changing in phonological alternation and loanword contexts.
+        These weights are stored in `Distance.weights`.
+
+        Args:
+            source (str): source string
+            target (uniocde): target string
+            xsampa (bool): source and target are X-SAMPA
+
+        Returns:
+            float: feature weighted string edit distance between `source` and
+                   `target`
+        """
+        return self._vector_edit_distance(
+            source, target, partial(self.weighted_deletion_cost, gl_wt=0.25), partial(self.weighted_insertion_cost, gl_wt=0.25), self.weighted_substitution_cost
+        )
 
     @zerodiviszero
     @xsampaopt
-    def weighted_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def weighted_feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with weighted features, divided by maxlen
 
         The cost of changine an articulatory feature is weighted according to
@@ -779,19 +840,13 @@ class Distance(object):
                    `target` divided by the length of the longest of these
                    arguments
         """
-        source = self.fm.word_to_vector_list(source, numeric=True, xsampa=xsampa)
-        target = self.fm.word_to_vector_list(target, numeric=True, xsampa=xsampa)
-        maxlen = max(len(source), len(target))
-        return self.min_edit_distance(self.weighted_deletion_cost,
-                                      self.weighted_insertion_cost,
-                                      self.weighted_substitution_cost,
-                                      [[]],
-                                      source,
-                                      target) / maxlen
+        return self._vector_edit_distance(
+            source, target, self.weighted_deletion_cost, self.weighted_insertion_cost, self.weighted_substitution_cost, div_maxlen=True
+        )
 
     @zerodiviszero
     @xsampaopt
-    def jt_weighted_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def jt_weighted_feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with weighted features, cheap insdel, divided by maxlen
 
         The cost of changine an articulatory feature is weighted according to
@@ -812,17 +867,11 @@ class Distance(object):
                    `target` divided by the length of the longest of these
                    arguments
         """
-        source = self.fm.word_to_vector_list(source, numeric=True)
-        target = self.fm.word_to_vector_list(target, numeric=True)
-        maxlen = max(len(source), len(target))
-        return self.min_edit_distance(partial(self.weighted_deletion_cost, gl_wt=0.25),
-                                      partial(self.weighted_insertion_cost, gl_wt=0.25),
-                                      self.weighted_substitution_cost,
-                                      [[]],
-                                      source,
-                                      target) / maxlen
+        return self._vector_edit_distance(
+            source, target, partial(self.weighted_deletion_cost, gl_wt=0.25), partial(self.weighted_insertion_cost, gl_wt=0.25), self.weighted_substitution_cost, div_maxlen=True
+        )
 
-    def partial_hamming_substitution_cost(self, v1, v2):
+    def partial_hamming_substitution_cost(self, v1: Sequence[int], v2: Sequence[int]) -> float:
         """Substitution cost for feature vectors computed in a manner sensitive to specification.
 
         Substitution cost for feature vectors computed so that
@@ -834,7 +883,7 @@ class Distance(object):
         Returns: float: Special edit distance where substitutions are less
         expensive of one of the features is not specified
         """
-        def subcost(ft1, ft2):
+        def subcost(ft1: int, ft2: int) -> float:
             if ft1 == ft2:
                 return 0
             elif ft1 == 0 or ft2 == 0:
@@ -845,7 +894,7 @@ class Distance(object):
         return sum(diffs) / len(diffs)
 
     @xsampaopt
-    def partial_hamming_feature_edit_distance(self, source, target, xsampa=False):
+    def partial_hamming_feature_edit_distance(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with insdel cost = 1 and sub costs of 1/|V| or 1/(2|V|) depending on specification.
 
         This method implements a distance metric which is neither identical to
@@ -866,18 +915,13 @@ class Distance(object):
         Returns: float: Partial hamming feature edit distance between `source`
             and `target`
         """
-        source = self.fm.word_to_vector_list(source, numeric=True)
-        target = self.fm.word_to_vector_list(target, numeric=True)
-        return self.min_edit_distance(lambda v: 1,
-                                      lambda v: 1,
-                                      self.partial_hamming_substitution_cost,
-                                      [[]],
-                                      source,
-                                      target)
+        return self._vector_edit_distance(
+            source, target, _unit_cost, _unit_cost, self.partial_hamming_substitution_cost
+        )
 
     @zerodiviszero
     @xsampaopt
-    def partial_hamming_feature_edit_distance_div_maxlen(self, source, target, xsampa=False):
+    def partial_hamming_feature_edit_distance_div_maxlen(self, source: str, target: str, xsampa: bool = False) -> float:
         """String edit distance with insdel cost = 1 and sub costs of 1/|V| or 1/(2|V|) depending on specification.
 
         This method implements a distance metric which is neither identical to
@@ -899,12 +943,6 @@ class Distance(object):
         Returns: float: Normalized partial hamming feature edit distance between
             `source` and `target`
         """
-        source = self.fm.word_to_vector_list(source, numeric=True)
-        target = self.fm.word_to_vector_list(target, numeric=True)
-        maxlen = max(len(source), len(target))
-        return self.min_edit_distance(lambda v: 1,
-                                      lambda v: 1,
-                                      self.partial_hamming_substitution_cost,
-                                      [[]],
-                                      source,
-                                      target) / maxlen
+        return self._vector_edit_distance(
+            source, target, _unit_cost, _unit_cost, self.partial_hamming_substitution_cost, div_maxlen=True
+        )
