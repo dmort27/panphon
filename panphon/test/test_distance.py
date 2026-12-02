@@ -3,9 +3,10 @@
 import unittest
 import panphon
 from panphon import distance
+from panphon.feature_systems import get_feature_system
 
 feature_model = 'segment'
-dim = 24
+dim = len(get_feature_system('panphon').feature_names())
 
 
 class TestLevenshtein(unittest.TestCase):

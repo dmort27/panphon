@@ -9,7 +9,12 @@ import pandas as pd
 import yaml
 
 from . import _panphon, xsampa
-from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
+from .feature_systems import (
+    DEFAULT_SYSTEM,
+    FeatureSystem,
+    resolve_system,
+    validate_feature_names,
+)
 
 
 def flip(s):
@@ -91,6 +96,9 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
         with dias.open('r', encoding='utf-8') as f:
             defs = yaml.load(f.read(), Loader=yaml.FullLoader)
             for dia in defs['diacritics']:
+                validate_feature_names(
+                    dia['content'], self.names, f"Diacritic '{dia['name']}'"
+                )
                 if dia['position'] == 'pre':
                     prefix[dia['marker']] = dia['content']
                 else:

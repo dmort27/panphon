@@ -11,11 +11,12 @@ import regex as re
 
 from . import xsampa
 from .feature_systems import DEFAULT_SYSTEM, FeatureSystem, resolve_system
+from .segment import FEATURE_SPEC_REGEX
 
 # logging.basicConfig(level=logging.DEBUG)
 
 
-FT_REGEX = re.compile(r'([-+0])([a-z][A-Za-z]*)', re.U | re.X)
+FT_REGEX = FEATURE_SPEC_REGEX
 MT_REGEX = re.compile(r'\[[-+0a-zA-Z ,;]*\]')
 SEG_REGEX = re.compile(r'[\p{InBasic_Latin}\p{InGreek_and_Coptic}' +
                        r'\p{InIPA_Extensions}ŋœ\u00C0-\u00FF]' +
