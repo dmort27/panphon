@@ -22,7 +22,6 @@ classifiers = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    "setuptools",
     "PyYAML",
     "regex",
     "numpy>=1.20.2",
