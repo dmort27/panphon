@@ -1,6 +1,3 @@
-from __future__ import (absolute_import, division, print_function,
-                        unicode_literals)
-
 import os.path
 from importlib.resources import files
 
@@ -11,7 +8,7 @@ from panphon import _panphon, permissive
 
 class Collapser(object):
     def __init__(
-            self, tablename='dogolpolsky_prime.yml', feature_set='spe+', feature_model='strict'
+            self, tablename='dolgopolsky_prime.yml', feature_set='spe+', feature_model='strict'
     ):
         fm = {'strict': _panphon.FeatureTable,
               'permissive': permissive.PermissiveFeatureTable}
@@ -20,7 +17,7 @@ class Collapser(object):
 
     def _load_table(self, tablename: str):
         fn = os.path.join('data', tablename)
-        with files('panphon').joinpath(fn).open('r') as f:
+        with files('panphon').joinpath(fn).open('r', encoding='utf-8') as f:
             rules = []
             table = yaml.load(f.read(), Loader=yaml.FullLoader)
             for rule in table:
