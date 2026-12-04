@@ -3,8 +3,9 @@
 PanPhon is a database of segments in the International Phonetic Alphabet (IPA) and their equivalents in terms of (articulatory) phonological features, together with a Python library for working with it. With PanPhon you can:
 
 * look up the **feature vector** of an IPA segment or word ([`FeatureTable`](#looking-up-features-featuretable));
-* compute the **feature error rate** (and phoneme error rate) between hypotheses and references ([quick start](#quick-start-computing-feature-error-rate));
+* compute the **feature error rate** (FER, also known as the phonetic feature error rate, PFER) and phoneme error rate between hypotheses and references ([quick start](#quick-start-computing-feature-error-rate));
 * compute **feature-based edit distances** between IPA strings ([`Distance`](#distance-measures-panphondistance));
+* choose between PanPhon's own feature system and the features of **PHOIBLE** ([feature systems](#feature-systems-panphon-and-phoible));
 * **match natural classes and feature patterns** against segments and words;
 * **tokenize** IPA strings and **validate** IPA text.
 
@@ -36,6 +37,7 @@ Or in BibTeX:
 
 * [Installation](#installation)
 * [Quick start: computing feature error rate](#quick-start-computing-feature-error-rate)
+* [Feature systems: `panphon` and `phoible`](#feature-systems-panphon-and-phoible)
 * [Looking up features: `FeatureTable`](#looking-up-features-featuretable)
   * [Segments, words, and validation](#segments-words-and-validation)
   * [Converting words to feature arrays](#converting-words-to-feature-arrays)
@@ -44,7 +46,7 @@ Or in BibTeX:
 * [Distance measures: `panphon.distance`](#distance-measures-panphondistance)
 * [Other tools](#other-tools)
 * [Command-line tools](#command-line-tools)
-* [The feature system and data files](#the-feature-system-and-data-files)
+* [The feature system and data files](#the-feature-system-and-data-files) (including the [PHOIBLE features](#phoible-features))
 * [Configuration and rule files](#configuration-and-rule-files)
 * [Testing](#testing)
 * [License](#license)
@@ -69,6 +71,8 @@ $ pip install -e .
 
 The most common use of PanPhon is computing the **feature error rate** (FER) between a list of hypotheses (for example, the output of a grapheme-to-phoneme or speech recognition system) and a list of references, both written in IPA. Where phoneme error rate (PER) counts every mismatched segment as a full error, FER charges only for the articulatory features in which the segments differ, so `b` for `p` is a much smaller error than `a` for `p`.
 
+FER is the same thing as the **phonetic feature error rate** (PFER) found in the literature: both names refer to the feature edit distance between hypotheses and references, normalized by the number of segments in the references. PanPhon's `feature_error_rate` computes it, and the underlying [feature edit distance](#distance-measures-panphondistance) is available for single pairs of strings as `feature_edit_distance`.
+
 ```python
 >>> import panphon.distance
 >>> dst = panphon.distance.Distance()
@@ -80,7 +84,7 @@ The most common use of PanPhon is computing the **feature error rate** (FER) bet
 0.3333
 ```
 
-In this example both pairs differ by a single substitution (`b`/`p` and `k`/`ɡ`), and in each case the two segments differ only in the feature `voi` (voicing). Under PER each of the two substitutions is a whole error, so the error rate is 2/6. Under FER each costs one feature out of 24 (1/24), so the error rate is (2/24)/6.
+In this example both pairs differ by a single substitution (`b`/`p` and `k`/`ɡ`), and in each case the two segments differ only in the feature `voi` (voicing). Under PER each of the two substitutions is a whole error, so the error rate is 2/6. Under FER each costs one feature out of 24 (1/24; PanPhon's own feature system has 24 features), so the error rate is (2/24)/6.
 
 How the number is computed:
 
@@ -104,10 +108,63 @@ A few things to keep in mind when evaluating real data:
 * **Unknown characters are skipped.** Characters that are not part of a known IPA segment (spaces, punctuation, a stray `?`) are silently dropped, from the hypotheses and the references alike. Check your data with `FeatureTable().validate_word(word)`, which returns `False` if a word contains anything that is not a valid segment (see [below](#segments-words-and-validation)).
 * **Some segments share feature vectors.** For example, central vowels are deliberately given the same features as neighboring front or back vowels (see [Central vowels](#central-vowels)), so substituting `ʉ` for `y` costs nothing.
 * **Input must be IPA** for `feature_error_rate`. Other distance functions (such as `feature_edit_distance`) accept X-SAMPA if you pass `xsampa=True`.
+* **The feature system matters.** By default the features are PanPhon's own. To compute FER over PHOIBLE's features instead, construct the `Distance` object with `system="phoible"` (see [below](#feature-systems-panphon-and-phoible)).
+
+## Feature systems: `panphon` and `phoible`
+
+PanPhon can describe segments with more than one phonological feature system. The system is chosen with the optional `system` argument of `FeatureTable` and `Distance`:
+
+| `system` | Features | Data | License |
+| --- | --- | --- | --- |
+| `"panphon"` (default) | PanPhon's own 24 features, based on Chomsky & Halle (1968) and Odden (see [below](#ipa-character-databases-ipa_basescsv-and-ipa_allcsv)) | `ipa_all.csv`, distributed with PanPhon | MIT |
+| `"phoible"` | The 37 features of [PHOIBLE 2.0](https://phoible.org/) (see [below](#phoible-features)) | **downloaded on first use** | CC BY-SA 3.0 |
+
+```python
+import panphon
+import panphon.distance
+
+ft = panphon.FeatureTable()                          # PanPhon's features (the default)
+ft = panphon.FeatureTable(system="phoible")          # PHOIBLE's features
+dst = panphon.distance.Distance(system="phoible")    # feature-based distances over PHOIBLE's features
+
+ft.names[:5]    # ['tone', 'stress', 'syllabic', 'short', 'long']
+len(ft.names)   # 37
+```
+
+Everything that depends on the features (feature vectors, `Segment` objects, feature edit distance, feature error rate, and so on) then uses the selected system. Note that the two systems have different features, so the number and names of features differ (24 for `panphon`, 37 for `phoible`), and feature vectors from different systems cannot be compared with each other.
+
+### Downloading PHOIBLE on first use
+
+Because PHOIBLE is released under a CC BY-SA license, it cannot be distributed with PanPhon (which is released under the MIT license). **PanPhon therefore downloads PHOIBLE the first time `system="phoible"` is used**, so an internet connection is needed on first use:
+
+1. PanPhon downloads the PHOIBLE 2.0.1 CLDF release from [Zenodo](https://zenodo.org/records/2677911).
+2. It converts the release's `parameters.csv` to the structure of `ipa_all.csv`, and saves the result as `panphon/data/phoible_ipa_all.csv`, in PanPhon's data directory (which therefore needs to be writable).
+3. From then on, the saved file is used and no network access is needed.
+
+The conversion drops segments written as alternatives (e.g. `n̪|n`) and segments with unspecified (`N`) feature values, reduces contour values of complex segments (e.g. `-,+` for *high* in a diphthong) to `0` unless all of their parts agree, and normalizes segments to Unicode NFD, as for `ipa_all.csv`.
+
+**If you use PHOIBLE in published research, please cite it.** PanPhon issues a `panphon.feature_systems.CitationReminder` warning with the citation whenever PHOIBLE data are loaded. You can silence it with `warnings.filterwarnings("ignore", category=CitationReminder)`.
+
+```
+@book{phoible,
+  address   = {Jena},
+  editor    = {Steven Moran and Daniel McCloy},
+  publisher = {Max Planck Institute for the Science of Human History},
+  title     = {PHOIBLE 2.0},
+  url       = {https://phoible.org/},
+  year      = {2019}
+}
+```
+
+### Differences between the systems
+
+* **Weights.** Each system has its own feature weights for [weighted feature edit distance](#distance-measures-panphondistance): `feature_weights.csv` for `panphon` and `phoible_feature_weights.csv` for `phoible`. Weights are matched to features by name. The PHOIBLE weights are currently uniform (all 1), so `weighted_feature_edit_distance` treats all PHOIBLE features alike.
+* **PanPhon-only functionality.** Some functionality is defined in terms of PanPhon's own features and is available only with `system="panphon"`: the `permissive` feature model, `Sonority`, and the Dolgopolsky-class methods (such as `Distance.dolgo_prime_distance`). Asking for the `permissive` model or a Dolgopolsky-class method with `system="phoible"` raises a `ValueError`. (`panphonvec` always uses PanPhon's own features.)
+* **Other systems.** Further feature systems can be added by registering a `panphon.feature_systems.FeatureSystem` with `register_feature_system`, or by passing a `FeatureSystem` instance directly as `system`. (`feature_set` is a deprecated alias of `system`.)
 
 ## Looking up features: `FeatureTable`
 
-The `FeatureTable` class provides a straightforward API for accessing the segment-feature relationships encoded in the IPA database (`panphon/data/ipa_all.csv`, which is generated from `ipa_bases.csv` and `diacritic_definitions.yml`; see [Data files](#the-feature-system-and-data-files)). It is the foundation of the rest of the library.
+The `FeatureTable` class provides a straightforward API for accessing the segment-feature relationships encoded in the IPA database (`panphon/data/ipa_all.csv`, which is generated from `ipa_bases.csv` and `diacritic_definitions.yml`; see [Data files](#the-feature-system-and-data-files)). It is the foundation of the rest of the library. By default it uses PanPhon's own feature system; pass `system="phoible"` to use [PHOIBLE's features](#feature-systems-panphon-and-phoible) instead. The examples in this section use the default system.
 
 Note that this API uses faster, more rational, data structures (see the [`Segment` class](#the-segment-class)). The old API is still available in the module `_panphon`.
 
@@ -301,7 +358,7 @@ The `intersection` method asks which features the `Segment` object on which it i
 
 ### Comparing segments
 
-`Segment` objects can also be compared with each other directly: `hamming_distance` counts the features in which two segments differ, `differing_specs` names them, and the `norm_`-prefixed variants (such as `norm_hamming_distance`) are normalized by the length of the vector. There are also `distance` and `weighted_distance` methods (and normalized versions) that use the absolute difference between feature values, optionally weighted by the feature weights described [below](#distance-measures-panphondistance).
+`Segment` objects can also be compared with each other directly: `hamming_distance` counts the features in which two segments differ, `differing_specs` names them, and the `norm_`-prefixed variants (such as `norm_hamming_distance`) are normalized by the length of the vector. There are also `distance` and `weighted_distance` methods (and normalized versions) that use the absolute difference between feature values, optionally weighted by the (impressionistic) feature weights described [below](#distance-measures-panphondistance).
 
 ```python
 >>> p, b = ft.fts('p'), ft.fts('b')
@@ -329,7 +386,7 @@ Fast Levenshtein distance after collapsing segments into an enhanced version of 
 
 `panphon.distance.Distance` .**feature_edit_distance**
 
-Edit distance where each feature-edit has cost 1/*n*, where *n* is the number of features (24). Edits from unspecified to specified cost 1/2*n*. Insertions and deletions cost 1, less 1/2*n* for each unspecified feature of the segment. This is the distance used by `feature_error_rate`.
+Edit distance where each feature-edit has cost 1/*n*, where *n* is the number of features in the [feature system](#feature-systems-panphon-and-phoible) (24 for `panphon`, 37 for `phoible`). Edits from unspecified to specified cost 1/2*n*. Insertions and deletions cost 1, less 1/2*n* for each unspecified feature of the segment. This is the distance used by `feature_error_rate` (the feature error rate, FER, also known as PFER), which is this distance summed over a corpus and divided by the number of reference segments.
 
 `panphon.distance.Distance` .**hamming_feature_edit_distance**
 
@@ -341,11 +398,13 @@ Edit distance where each feature-edit has cost 1/*n* and edits from unspecified 
 
 `panphon.distance.Distance` .**weighted_feature_edit_distance**
 
-Edit distance where costs of feature edits are differently weighted depending on their class and subjective variability. The weights are read from `panphon/data/feature_weights.csv` (one weight per feature, in the order of `FeatureTable.names`) and are available as `Distance().fm.weights`.
+Edit distance where costs of feature edits are differently weighted depending on their class and subjective variability. The weights are read from `panphon/data/feature_weights.csv` for the `panphon` feature system (and `phoible_feature_weights.csv` for `phoible`), with one weight per feature in the order of `FeatureTable.names`, and are available as `Distance().fm.weights`.
+
+> **A caveat about the weights.** The weights used in weighted feature edit distance were determined impressionistically. They do not represent firm empirical work. Treat results from the weighted measures accordingly, and consider the unweighted measures (such as `feature_edit_distance`) if you need a measure that does not depend on these judgments. The weights for the `phoible` system are currently uniform (all 1), as no weights have been worked out for it yet.
 
 `panphon.distance.Distance` .**phoneme_error_rate** and **feature_error_rate**
 
-Corpus-level error rates over parallel lists of hypotheses and references, as described in the [quick start](#quick-start-computing-feature-error-rate).
+Corpus-level error rates over parallel lists of hypotheses and references, as described in the [quick start](#quick-start-computing-feature-error-rate). `feature_error_rate` computes the feature error rate (FER), which is also known as the phonetic feature error rate (PFER).
 
 All of the distance methods have the same interface and patterns of usage, demonstrated below:
 
@@ -371,7 +430,14 @@ Most of them also come in several variants, named by suffix or prefix:
 0.0417
 ```
 
-The `Distance` constructor takes an optional `feature_set` (default `'spe+'`) and `feature_model` (`'segment'`, the default, `'strict'`, or `'permissive'`).
+The `Distance` constructor takes an optional `system` (the [feature system](#feature-systems-panphon-and-phoible): `'panphon'`, the default, or `'phoible'`) and `feature_model` (`'segment'`, the default, `'strict'`, or `'permissive'`):
+
+```python
+dst = panphon.distance.Distance()                   # PanPhon's features
+dst = panphon.distance.Distance(system="phoible")   # PHOIBLE's features (downloaded on first use)
+```
+
+The feature system determines the feature vectors, and so the number of features, the costs per feature, and the weights used by the weighted measures.
 
 ## Other tools
 
@@ -435,7 +501,7 @@ Note that this will overwrite your existing ```ipa_all.csv``` file, which is oft
 
 ## The feature system and data files
 
-This package also includes multiple data files. The most important of these is `ipa_bases.csv`, a CSV table of IPA characters with definitions in terms of phonological features. From it, and the `diacritic_definitions.yml` file, the comprehensive `ipa_all.csv` (the table that `FeatureTable` reads) is generated. Besides the tools above, the package includes the data files and the configuration and rule files described in this section and the next.
+This package also includes multiple data files. The most important of these is `ipa_bases.csv`, a CSV table of IPA characters with definitions in terms of phonological features. From it, and the `diacritic_definitions.yml` file, the comprehensive `ipa_all.csv` (the table that `FeatureTable` reads) is generated. Besides the tools above, the package includes the data files and the configuration and rule files described in this section and the next. The features described here are those of the default `panphon` feature system; the features of the optional `phoible` system are listed under [PHOIBLE Features](#phoible-features).
 
 ### IPA Character Databases: `ipa_bases.csv` and `ipa_all.csv`
 
@@ -508,6 +574,50 @@ There is no feature that separates central vowels from front or back ones, so ce
 * central rounded vowels (`ʉ ɵ ɞ`) are `-back` and share feature vectors with front rounded vowels (`ʉ`/`y`, `ɵ`/`ø`, `ɞ`/`œ`).
 
 When a vector shared by several segments is decoded (`FeatureTable.vector_list_to_word`, `panphonvec.decode`), the segment ranked highest in `canonical_phonemes.csv` is returned (so `ɐ` decodes to `ʌ`, `ʉ` to `y`). To change which symbol is preferred, reorder that file.
+
+### PHOIBLE Features
+
+With `system="phoible"`, segments are described with the 37 features of [PHOIBLE 2.0](https://phoible.org/parameters), coded as +, -, or 0 (see [Feature systems](#feature-systems-panphon-and-phoible) for how the data are obtained and converted):
+
+* **tone**: tone (the segment is a tone)
+* **stress**: stress
+* **syllabic**: syllabic
+* **short**: short (extra-short)
+* **long**: long
+* **consonantal**: consonantal
+* **sonorant**: sonorant
+* **continuant**: continuant
+* **delayedRelease**: delayed release
+* **approximant**: approximant
+* **tap**: tap
+* **trill**: trill
+* **nasal**: nasal
+* **lateral**: lateral
+* **labial**: labial
+* **round**: round
+* **labiodental**: labiodental
+* **coronal**: coronal
+* **anterior**: anterior
+* **distributed**: distributed
+* **strident**: strident
+* **dorsal**: dorsal
+* **high**: high
+* **low**: low
+* **front**: front
+* **back**: back
+* **tense**: tense
+* **retractedTongueRoot**: retracted tongue root
+* **advancedTongueRoot**: advanced tongue root
+* **periodicGlottalSource**: periodic glottal source (voicing)
+* **epilaryngealSource**: epilaryngeal source
+* **spreadGlottis**: spread glottis
+* **constrictedGlottis**: constricted glottis
+* **fortis**: fortis
+* **raisedLarynxEjective**: raised larynx (ejective)
+* **loweredLarynxImplosive**: lowered larynx (implosive)
+* **click**: click
+
+See Moran & McCloy (2019) and the [PHOIBLE documentation](https://phoible.org/conventions) for the definitions of these features.
 
 ## Configuration and Rule Files
 
