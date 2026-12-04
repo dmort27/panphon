@@ -2,7 +2,6 @@
 
 import collections
 import os.path
-import csv
 from typing_extensions import Set
 import unicodedata
 from functools import reduce
@@ -14,6 +13,7 @@ import pandas as pd
 import regex as re
 
 from . import xsampa
+from .canonical import read_canonical_ranks
 from .segment import Segment
 from .weights import read_feature_weights
 
@@ -92,6 +92,7 @@ class FeatureTable(object):
         self.seg_trie = self._build_seg_trie()
         self.longest_seg = max([len(x) for x in self.seg_dict.keys()])
         self.xsampa = xsampa.XSampa()
+        self.canonical_rank = read_canonical_ranks()
         self.canonical_phonemes = self._build_canonical_phonemes()
 
         self.sorted_segments = SegmentSorter(
@@ -152,12 +153,7 @@ class FeatureTable(object):
         return trie
 
     def _build_canonical_phonemes(self, fn="canonical_phonemes.csv") -> Set[str]:
-        phonemes = set()
-        with files("panphon").joinpath("data").joinpath(fn).open(encoding="utf-8") as f:
-            reader = csv.reader(f)
-            for row in reader:
-                phonemes.add(row[0])
-        return phonemes
+        return set(read_canonical_ranks(fn))
 
     def fts(self, ipa: str, normalize: bool = True) -> Segment:
         if normalize:
@@ -673,11 +669,12 @@ class FeatureTable(object):
                         if neighbor_len < best_len:
                             best_match = neighbor_segment
                         elif neighbor_len == best_len:
-                            # If same length, prefer the one that's a key in seg_dict (canonical form)
-                            if (
-                                neighbor_segment[0] in self.canonical_phonemes
-                                and best_match[0] not in self.canonical_phonemes
-                            ):
+                            # If same length, prefer the more highly ranked
+                            # canonical phoneme (e.g. e over ɘ)
+                            unranked = len(self.canonical_rank)
+                            if self.canonical_rank.get(
+                                neighbor_segment[0], unranked
+                            ) < self.canonical_rank.get(best_match[0], unranked):
                                 best_match = neighbor_segment
             return best_match[0]
 

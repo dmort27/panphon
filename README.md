@@ -275,6 +275,10 @@ The features `ant` and `back` jointly encode the place of the primary oral const
 * Secondary articulation is added by the diacritics (`ʲ`, `ʷ`, `ˠ`, `ˤ`), which set `back` explicitly, so `t` is `0back`, `tʲ` is `-back` and `tʷ`, `tˠ` and `tˤ` are `+back`.
 * `ant` is `0` only on vowels, which have no consonantal place. Dually articulated labial-velars (`k͡p ɡ͡b`) are `-ant +back`, like `w`, and the bilabial click `ʘ` is `+ant` like `p`.
 
+#### Specification of `delrel`
+
+Delayed release is only meaningful for stops and affricates, so `delrel` is `0` on all vowels (`[+syl +son]`). The `Syllabic` diacritic (`◌̩`) likewise sets `delrel` to `0`, so syllabic consonants (`n̩`, `l̩`, ...) follow the same rule. Note that the vowel pairs `ɑ`/`a`, `ɘ`/`e`, `ɤ`/`o`, `ɵ`/`ø` and `ʉ`/`u` differ in no other feature, so they now have identical feature vectors; when decoding a vector the more common symbol (by its rank in `canonical_phonemes.csv`) is returned.
+
 ## Configuration and Rule Files
 
 This package includes two files that control the behavior of ```generate_ipa_all.py```. These are intended to be edited by the end user. Both are written in [YAML](http://www.yaml.org/), a standardized, human-readable and human-editable data serialization language.
