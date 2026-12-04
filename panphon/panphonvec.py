@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 from yaml import safe_load
 
+from .canonical import read_canonical_ranks
+
 # Maximum number of iterations allowed in deriving new phonemes
 MAX_STEPS = 10
 
@@ -27,7 +29,8 @@ class FeatureVectors(NamedTuple):
 class Modifiers(NamedTuple):
     prefix_modifiers: list[str]
     postfix_modifiers: list[str]
-    transforms: dict[str, tuple[np.ndarray, Callable[[str], str]]]
+    # marker -> (values, mask of features set by the marker, phoneme transform)
+    transforms: dict[str, tuple[np.ndarray, np.ndarray, Callable[[str], str]]]
 
 
 # Variables representing the cached data structures
@@ -82,11 +85,20 @@ def generate_feature_vectors(feature_table="ipa_bases.csv") -> FeatureVectors:
     phoneme_to_index = {phoneme: idx for idx, phoneme in enumerate(phonemes)}
 
     # Build vector_to_index mapping (hash of vector -> row index)
-    vector_to_index = {}
+    vector_to_index: dict[bytes, int] = {}
+    ranks = read_canonical_ranks()
+    unranked = len(ranks)
+
+    def rank(idx: int) -> int:
+        return ranks.get(phonemes[idx], unranked)
+
     for idx, vector in enumerate(feature_matrix):
         vector_hash = vector_to_hash(vector)
-        # For duplicate vectors, we keep only the first occurrence
-        if vector_hash not in vector_to_index:
+        # For duplicate vectors, we keep the most highly ranked canonical
+        # phoneme (e.g. e over ɘ) and, among equals, the first occurrence
+        if vector_hash not in vector_to_index or rank(idx) < rank(
+            vector_to_index[vector_hash]
+        ):
             vector_to_index[vector_hash] = idx
 
     return FeatureVectors(
@@ -108,13 +120,16 @@ def get_features():
 def generate_modifiers(definitions_fn: str = "diacritic_definitions.yml") -> Modifiers:
     features = get_features()
 
-    def compute_mod_vector(content: dict[str, str]) -> np.ndarray:
-        vector = np.zeros(len(features.feature_names))
+    def compute_mod_vector(content: dict[str, str]) -> tuple[np.ndarray, np.ndarray]:
+        # `mask` marks the features set by the modifier, including those it
+        # explicitly sets to 0, so that 0 can be distinguished from "unchanged".
+        values = np.zeros(len(features.feature_names), dtype=np.int8)
+        mask = np.zeros(len(features.feature_names), dtype=bool)
         for name, value in content.items():
             idx = features.feature_names.index(name)
-            numeric_value = plus_minus_to_int[value]
-            vector[idx] = numeric_value
-        return vector
+            values[idx] = plus_minus_to_int[value]
+            mask[idx] = True
+        return values, mask
 
     with (files("panphon") / "data" / definitions_fn).open(encoding="utf-8") as f:
         definitions = safe_load(f)
@@ -123,13 +138,13 @@ def generate_modifiers(definitions_fn: str = "diacritic_definitions.yml") -> Mod
     transforms = OrderedDict()
     for modifier in definitions["diacritics"]:
         marker = modifier["marker"]
-        vector = compute_mod_vector(modifier["content"])
+        values, mask = compute_mod_vector(modifier["content"])
         if modifier["position"] == "pre":
             prefix.append(marker)
-            transforms[marker] = (vector, (lambda m: lambda x: m + x)(marker))
+            transforms[marker] = (values, mask, (lambda m: lambda x: m + x)(marker))
         else:
             postfix.append(marker)
-            transforms[marker] = (vector, (lambda m: lambda x: x + m)(marker))
+            transforms[marker] = (values, mask, (lambda m: lambda x: x + m)(marker))
     return Modifiers(prefix, postfix, transforms)
 
 
@@ -181,8 +196,8 @@ def compute_phoneme_vector(ipa: str) -> tuple[np.ndarray, str] | None:
 
         # Iterate through the modifiers, updating the feature representations
         for marker in post + pre:
-            feature_tr, _ = modifiers.transforms[marker]
-            vector[feature_tr != 0] = feature_tr[feature_tr != 0]
+            values, mask, _ = modifiers.transforms[marker]
+            vector[mask] = values[mask]
 
         return vector, ipa
     else:
@@ -244,7 +259,8 @@ def find_closest_phoneme(target_vector: np.ndarray) -> str:
     Several base phonemes can be equally close to the target vector (e.g. ``p``
     and ``ʘ`` once [back] is 0 on anterior consonants). The diacritic search is
     run from each of them and the result closest to the target is kept; ties are
-    resolved in favor of the shortest phoneme string.
+    resolved in favor of the shortest phoneme string and then the most highly
+    ranked canonical phoneme.
 
     Parameters
     ----------
@@ -266,9 +282,14 @@ def find_closest_phoneme(target_vector: np.ndarray) -> str:
         )
         for i in tied
     ]
+    ranks = read_canonical_ranks()
     phoneme, _ = min(
         results,
-        key=lambda pv: (hamming_distance(pv[1], target_vector), len(pv[0])),
+        key=lambda pv: (
+            hamming_distance(pv[1], target_vector),
+            len(pv[0]),
+            ranks.get(pv[0], len(ranks)),
+        ),
     )
     return phoneme
 
@@ -302,8 +323,8 @@ def _apply_modifiers(
         found = False
         candidates = []
         # Iterate through the modifiers, trying each of them
-        for marker, (vector_tr, phoneme_tr) in modifiers.transforms.items():
-            vector_candidate = np.where(vector_tr != 0, vector_tr, vector)
+        for marker, (values, mask, phoneme_tr) in modifiers.transforms.items():
+            vector_candidate = np.where(mask, values, vector)
             if np.array_equal(vector_candidate, vector):
                 continue
             phoneme_candidate = phoneme_tr(phoneme)
@@ -336,8 +357,8 @@ def _apply_modifiers(
     order = {marker: i for i, marker in enumerate(modifiers.transforms)}
     canonical_phoneme, canonical_vector = start_phoneme, start_vector
     for marker in sorted(applied, key=order.__getitem__):
-        vector_tr, phoneme_tr = modifiers.transforms[marker]
-        canonical_vector = np.where(vector_tr != 0, vector_tr, canonical_vector)
+        values, mask, phoneme_tr = modifiers.transforms[marker]
+        canonical_vector = np.where(mask, values, canonical_vector)
         canonical_phoneme = phoneme_tr(canonical_phoneme)
     if np.array_equal(canonical_vector, vector):
         return canonical_phoneme, canonical_vector

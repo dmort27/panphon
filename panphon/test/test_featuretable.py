@@ -83,28 +83,31 @@ class TestIpaRe(unittest.TestCase):
         self.assertIsNotNone(r.match('pj'))
         self.assertIsNone(r.match('ts'))
 
-    def test_word_vector_list_english(self):
-        input_word=u'maɪkɫbɛniætɡimeɪldɑtkʰɔm' # michaelbennie@gmail.com
-        vector_list =self.ft.word_to_vector_list(input_word,numeric=True)
-        new_word_list=self.ft.vector_list_to_word(vector_list)
-        self.assertEqual(input_word,new_word_list)
+    def assert_vector_round_trip(self, word):
+        """Decoding vectors and re-encoding the result must give the same
+        vectors. (Segments that share a feature vector, e.g. ɑ and a or ʉ and
+        y, are not required to be recovered as the original symbol.)"""
+        vector_list = self.ft.word_to_vector_list(word, numeric=True)
+        new_word = self.ft.vector_list_to_word(vector_list)
+        self.assertEqual(
+            vector_list, self.ft.word_to_vector_list(new_word, numeric=True)
+        )
 
-        input_word2 = u'kʰælɪkʰəʊkʰats'  # michaelbennie@gmail.com
-        vector_list = self.ft.word_to_vector_list(input_word2, numeric=True)
-        new_word_list = self.ft.vector_list_to_word(vector_list)
-        self.assertEqual(input_word2, new_word_list)
+    def test_word_vector_list_english(self):
+        self.assert_vector_round_trip(u'maɪkɫbɛniætɡimeɪldɑtkʰɔm') # michaelbennie@gmail.com
+        self.assert_vector_round_trip(u'kʰælɪkʰəʊkʰats')
 
     def test_word_vector_list_chinese(self):
-        input_word=u'tɕi˥pʰu˧˥tʰɑʊ˧˥pu˥˩tʰu˩˨pʰu˧˥tʰɑʊ˧˥pʰi˧˥pu˥˩tɕi˥pʰu˧˥tʰɑʊ˧˥tɑʊ˥˩tʰu˩˨pʰu˧˥tʰɑʊ˧˥pʰi˧˥'
-        vector_list =self.ft.word_to_vector_list(input_word,numeric=True)
-        new_word_list=self.ft.vector_list_to_word(vector_list)
-        self.assertEqual(input_word,new_word_list)
+        self.assert_vector_round_trip(u'tɕi˥pʰu˧˥tʰɑʊ˧˥pu˥˩tʰu˩˨pʰu˧˥tʰɑʊ˧˥pʰi˧˥pu˥˩tɕi˥pʰu˧˥tʰɑʊ˧˥tɑʊ˥˩tʰu˩˨pʰu˧˥tʰɑʊ˧˥pʰi˧˥')
 
     def test_word_vector_list_french(self):
-        input_word = 'ʒəkɔ̃pytəʁɛilzoʁɛkɔ̃pyte'
-        vector_list = self.ft.word_to_vector_list(input_word, numeric=True)
-        new_word_list = self.ft.vector_list_to_word(vector_list)
-        self.assertEqual(input_word,new_word_list)
+        self.assert_vector_round_trip('ʒəkɔ̃pytəʁɛilzoʁɛkɔ̃pyte')
+
+    def test_word_vector_list_distinct_vowels_recovered(self):
+        # Vowels that do not collide are recovered exactly.
+        for word in (u'maɪkɫbɛniætɡimeɪldatkʰɔm', u'ʒəkɔ̃pytəʁɛilzoʁɛkɔ̃pyte'):
+            vector_list = self.ft.word_to_vector_list(word, numeric=True)
+            self.assertEqual(self.ft.vector_list_to_word(vector_list), word)
 
 
 class TestXSampa(unittest.TestCase):

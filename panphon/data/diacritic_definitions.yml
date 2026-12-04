@@ -77,6 +77,8 @@ diacritics:
       - ʔ
     content:
       syl: "+"
+      # Syllabic segments are vowel-like: delayed release is not applicable.
+      delrel: "0"
 
   - marker: ̯
     name: "Non-syllabic"

@@ -2,7 +2,6 @@
 
 import collections
 import os.path
-import csv
 from typing_extensions import Set
 import unicodedata
 from functools import reduce
@@ -14,6 +13,7 @@ import pandas as pd
 import regex as re
 
 from . import xsampa
+from .canonical import read_canonical_ranks
 from .segment import Segment
 from .weights import read_feature_weights
 
@@ -92,6 +92,7 @@ class FeatureTable(object):
         self.seg_trie = self._build_seg_trie()
         self.longest_seg = max([len(x) for x in self.seg_dict.keys()])
         self.xsampa = xsampa.XSampa()
+        self.canonical_rank = read_canonical_ranks()
         self.canonical_phonemes = self._build_canonical_phonemes()
 
         self.sorted_segments = SegmentSorter(
@@ -152,12 +153,7 @@ class FeatureTable(object):
         return trie
 
     def _build_canonical_phonemes(self, fn="canonical_phonemes.csv") -> Set[str]:
-        phonemes = set()
-        with files("panphon").joinpath("data").joinpath(fn).open(encoding="utf-8") as f:
-            reader = csv.reader(f)
-            for row in reader:
-                phonemes.add(row[0])
-        return phonemes
+        return set(read_canonical_ranks(fn))
 
     def fts(self, ipa: str, normalize: bool = True) -> Segment:
         if normalize:
@@ -658,27 +654,31 @@ class FeatureTable(object):
             best_match_index = mid
 
         if best_match_index is not None:
-            # Check neighboring rows within the range of +-5
+            segment_key = self.sorted_segments.segment_key
             best_match = segment_list[best_match_index]
-            for offset in range(-9, 10):
-                neighbor_index = best_match_index + offset
-                if 0 <= neighbor_index < len(segment_list):
-                    neighbor_segment = segment_list[neighbor_index]
-                    if not self._compare_vectors(
-                        self.sorted_segments.segment_key(neighbor_segment), target
-                    ):
-                        # Prefer shorter segments, or if same length, prefer canonical forms
-                        neighbor_len = len(neighbor_segment[0])
-                        best_len = len(best_match[0])
-                        if neighbor_len < best_len:
-                            best_match = neighbor_segment
-                        elif neighbor_len == best_len:
-                            # If same length, prefer the one that's a key in seg_dict (canonical form)
-                            if (
-                                neighbor_segment[0] in self.canonical_phonemes
-                                and best_match[0] not in self.canonical_phonemes
-                            ):
-                                best_match = neighbor_segment
+            if not self._compare_vectors(segment_key(best_match), target):
+                # Several segments can share a feature vector (e.g. ɤ and ʌ, or
+                # a vowel and its advanced/retracted variants). They are
+                # contiguous in the sorted list, so examine the whole block and
+                # prefer the shortest segment, then the most highly ranked
+                # canonical phoneme.
+                first = last = best_match_index
+                while first > 0 and not self._compare_vectors(
+                    segment_key(segment_list[first - 1]), target
+                ):
+                    first -= 1
+                while last + 1 < len(segment_list) and not self._compare_vectors(
+                    segment_key(segment_list[last + 1]), target
+                ):
+                    last += 1
+                unranked = len(self.canonical_rank)
+                best_match = min(
+                    segment_list[first : last + 1],
+                    key=lambda seg: (
+                        len(seg[0]),
+                        self.canonical_rank.get(seg[0], unranked),
+                    ),
+                )
             return best_match[0]
 
         return None
