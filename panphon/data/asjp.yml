@@ -20,51 +20,51 @@
     label: b
 -
     name: dental fricatives
-    def: "[-son +cont +ant +cor +dist]"
+    def: "[-son +cont +ant +cor +distr]"
     label: 8
 -
     name: dental nasal
-    def: "[+son +nas -cont +ant +cor +dist]"
+    def: "[+son +nas -cont +ant +cor +distr]"
     label: 4
 -
     name: voiceless alveolar stop
-    def: "[-son -cont -voi +ant +cor -dist]"
+    def: "[-son -cont -voi +ant +cor -distr]"
     label: t
 -
     name: voiced alveolar stop
-    def: "[-son -cont +voi +ant +cor -dist]"
+    def: "[-son -cont +voi +ant +cor -distr]"
     label: d
 -
     name: voiceless alveolar fricative
-    def: "[-son -cont -voi +ant +cor -dist]"
+    def: "[-son -cont -voi +ant +cor -distr]"
     label: s
 -
     name: voiced alveolar fricative
-    def: "[-son -cont +voi +ant +cor -dist]"
+    def: "[-son -cont +voi +ant +cor -distr]"
     label: z
 -
     name: alveolar affricate
-    def: "[-son +delrel +ant +cor -dist]"
+    def: "[-son +delrel +ant +cor -distr]"
     label: c
 -
     name: alveolar nasal
-    def: "[+son -cont +nas +ant +cor -dist]"
+    def: "[+son -cont +nas +ant +cor -distr]"
     label: n
 -
     name: voiceless postalveolar fricative
-    def: "[-son +cont -voi -ant +cor +dist]"
+    def: "[-son +cont -voi -ant +cor +distr]"
     label: S
 -
     name: voiced postalveolar fricative
-    def: "[-son +cont +voi -ant +cor +dist]"
+    def: "[-son +cont +voi -ant +cor +distr]"
     label: Z
 -
     name: alveolar affricate
-    def: "[-son +delrel -voi -ant +cor +dist]"
+    def: "[-son +delrel -voi -ant +cor +distr]"
     label: C
 -
     name: alveolar affricate
-    def: "[-son +delrel +voi -ant +cor +dist]"
+    def: "[-son +delrel +voi -ant +cor +distr]"
     label: j
 -
     name: palatal stop
