@@ -13,9 +13,9 @@ def levenshtein_dist(_, a, b):
     return Levenshtein.distance(a, b)
 
 
-def dogol_leven_dist(dist, a, b):
-    return Levenshtein.distance(dist.map_to_dogol_prime(a),
-                                dist.map_to_dogol_prime(b))
+def dolgo_leven_dist(dist, a, b):
+    return Levenshtein.distance(dist.map_to_dolgo_prime(a),
+                                dist.map_to_dolgo_prime(b))
 
 
 def feature_hamming_dist(dist, a, b):
@@ -65,7 +65,8 @@ def cli_main():
     parser.add_argument('-d', '--dist', default='hamming', help='Distance metric (e.g. Hamming).')
     args = parser.parse_args()
     dists = {'levenshtein': levenshtein_dist,
-             'dogol-leven': dogol_leven_dist,
+             'dolgo-leven': dolgo_leven_dist,
+             'dogol-leven': dolgo_leven_dist,  # deprecated misspelling, kept for compatibility
              'hamming': feature_hamming_dist,
              'weighted': feature_weighted_dist}
     dist = panphon.distance.Distance()
