@@ -197,9 +197,15 @@ diacritics:
     name: Velarized
     position: post
     conditions:
+      # [back] is only specified on anterior consonants when it is
+      # contrastive (e.g. l vs. ɫ); elsewhere it is 0 (see README).
       - syl: "-"
         hi: "-"
         back: "-"
+      - syl: "-"
+        hi: "-"
+        back: "0"
+        ant: "+"
     exclude:
       - k
       - ɡ

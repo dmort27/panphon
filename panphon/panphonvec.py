@@ -240,23 +240,69 @@ def hamming_distance(u: np.ndarray, v: np.ndarray) -> int:
 def find_closest_phoneme(target_vector: np.ndarray) -> str:
     """
     Find the closest phoneme to the target vector by applying diacritics.
+
+    Several base phonemes can be equally close to the target vector (e.g. ``p``
+    and ``ʘ`` once [back] is 0 on anterior consonants). The diacritic search is
+    run from each of them and the result closest to the target is kept; ties are
+    resolved in favor of the shortest phoneme string.
+
+    Parameters
+    ----------
+    target_vector : np.ndarray
+        The feature vector to be matched.
+
+    Returns
+    -------
+    str
+        The phoneme (base plus diacritics) closest to the target vector.
     """
     features = get_features()
-    modifiers = get_modifiers()
 
-    # Find the closest known vector to the target vector (as well as the
-    # corresponding phoneme)
     distances = np.sum(features.feature_matrix != target_vector, axis=1)
-    idx = int(np.argmin(distances))
-    phoneme = features.phonemes[idx]
-    vector = features.feature_matrix[idx].copy()
+    tied = np.flatnonzero(distances == distances.min())
+    results = [
+        _apply_modifiers(
+            features.phonemes[i], features.feature_matrix[i].copy(), target_vector
+        )
+        for i in tied
+    ]
+    phoneme, _ = min(
+        results,
+        key=lambda pv: (hamming_distance(pv[1], target_vector), len(pv[0])),
+    )
+    return phoneme
+
+
+def _apply_modifiers(
+    phoneme: str, vector: np.ndarray, target_vector: np.ndarray
+) -> tuple[str, np.ndarray]:
+    """
+    Greedily apply diacritics to a base phoneme to approach a target vector.
+
+    Parameters
+    ----------
+    phoneme : str
+        The base phoneme from which the search starts.
+    vector : np.ndarray
+        The feature vector of `phoneme`.
+    target_vector : np.ndarray
+        The feature vector to be approximated.
+
+    Returns
+    -------
+    tuple[str, np.ndarray]
+        The modified phoneme and its feature vector.
+    """
+    modifiers = get_modifiers()
+    start_phoneme, start_vector = phoneme, vector
+    applied: list[str] = []
 
     # Iterate through the modifiers in multiple passes
     for _ in range(MAX_STEPS):
         found = False
         candidates = []
         # Iterate through the modifiers, trying each of them
-        for _, (vector_tr, phoneme_tr) in modifiers.transforms.items():
+        for marker, (vector_tr, phoneme_tr) in modifiers.transforms.items():
             vector_candidate = np.where(vector_tr != 0, vector_tr, vector)
             if np.array_equal(vector_candidate, vector):
                 continue
@@ -265,24 +311,37 @@ def find_closest_phoneme(target_vector: np.ndarray) -> str:
             if np.array_equal(vector_candidate, target_vector):
                 vector = vector_candidate
                 phoneme = phoneme_candidate
+                applied.append(marker)
                 found = True
                 break
             # Compute the loss for each candidate
             loss = hamming_distance(vector_candidate, target_vector)
-            candidates.append((loss, vector_candidate, phoneme_candidate))
+            candidates.append((loss, vector_candidate, phoneme_candidate, marker))
         if found:
             break
         else:
             if not candidates:
                 break
             candidates = sorted(candidates, key=lambda x: x[0])
-            best_loss, best_vector, best_phoneme = candidates.pop(0)
+            best_loss, best_vector, best_phoneme, best_marker = candidates.pop(0)
             if best_loss >= hamming_distance(target_vector, vector):
                 break
             else:
                 vector, phoneme = best_vector, best_phoneme
+                applied.append(best_marker)
 
-    return phoneme
+    # The greedy search applies diacritics in the order of their gain, which is
+    # arbitrary. Re-emit them in the canonical (definition-file) order whenever
+    # that yields the same feature vector.
+    order = {marker: i for i, marker in enumerate(modifiers.transforms)}
+    canonical_phoneme, canonical_vector = start_phoneme, start_vector
+    for marker in sorted(applied, key=order.__getitem__):
+        vector_tr, phoneme_tr = modifiers.transforms[marker]
+        canonical_vector = np.where(vector_tr != 0, vector_tr, canonical_vector)
+        canonical_phoneme = phoneme_tr(canonical_phoneme)
+    if np.array_equal(canonical_vector, vector):
+        return canonical_phoneme, canonical_vector
+    return phoneme, vector
 
 
 def decode(matrix: np.ndarray) -> str:

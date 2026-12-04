@@ -36,7 +36,7 @@ Note that a new API using faster, more rational, data structures (see the `Segme
 >>> import panphon
 >>> ft = panphon.FeatureTable()
 >>> ft.word_fts(u'swit')
-[<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long]>, <Segment [-syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, -ant, -cor, 0distr, +lab, +hi, -lo, +back, +round, -velaric, 0tense, -long]>, <Segment [+syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, 0ant, -cor, 0distr, -lab, +hi, -lo, -back, -round, -velaric, +tense, -long]>, <Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long]>]
+[<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, 0back, -round, -velaric, 0tense, -long]>, <Segment [-syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, -ant, -cor, 0distr, +lab, +hi, -lo, +back, +round, -velaric, 0tense, -long]>, <Segment [+syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, 0ant, -cor, 0distr, -lab, +hi, -lo, -back, -round, -velaric, +tense, -long]>, <Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, 0back, -round, -velaric, 0tense, -long]>]
 >>> ft.word_fts(u'swit')[0].match({'cor': 1})
 True
 >>> ft.word_fts(u'swit')[0] >= {'cor': 1}
@@ -258,6 +258,22 @@ The IPA Character Table is a CSV file in which the first column contains an IPA 
 Inspiration for the data in these tables is drawn primarily from two sources: the data files for [HsSPE](https://github.com/dmort27/HsSPE) and Bruce Hayes's [feature spreadsheet](http://www.linguistics.ucla.edu/people/hayes/IP/#features). It has since be re-rationalizeds based on evidence from a wide range of sources. As such, any special relationship to these prior inspirations has been eliminated.
 
 The IPA Character Table `ipa_bases.csv` is intended to contain all of the unmodified segmental symbols in IPA, as well as all common affricates and dually-articulated segments. It is meant to be augmented by the rule-driven application of diacritics and modifiers.
+
+#### Specification of `ant` and `back`
+
+The features `ant` and `back` jointly encode the place of the primary oral constriction, and they are specified as a *contrastive hierarchy*: `ant` splits first, and `back` is dependent on it. A value is `0` only when it cannot make a contrast.
+
+| Place | `ant` | `back` |
+|---|---|---|
+| labial, dental, alveolar (e.g. `p t s n`) | `+` | `0` |
+| postalveolar, retroflex, palatal (e.g. `ʃ ɖ c j`) | `-` | `-` |
+| velar, uvular, pharyngeal (e.g. `k q ħ`) | `-` | `+` |
+| vowels (e.g. `i u a`) | `0` | `+` or `-` |
+
+* `back` is `0` on anterior consonants, because tongue-body retraction does not distinguish primary places among them. It is specified (`+` or `-`) on every non-anterior segment, where it distinguishes palatals from velars and uvulars.
+* The exceptions are anterior segments where `back` is the only difference from a neighbor: `ɫ` (`+back`) contrasts with `l` and `l̪` (`-back`), and `ɹ` is inherently `+back`.
+* Secondary articulation is added by the diacritics (`ʲ`, `ʷ`, `ˠ`, `ˤ`), which set `back` explicitly, so `t` is `0back`, `tʲ` is `-back` and `tʷ`, `tˠ` and `tˤ` are `+back`.
+* `ant` is `0` only on vowels, which have no consonantal place. Dually articulated labial-velars (`k͡p ɡ͡b`) are `-ant +back`, like `w`, and the bilabial click `ʘ` is `+ant` like `p`.
 
 ## Configuration and Rule Files
 
