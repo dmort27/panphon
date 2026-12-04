@@ -7,6 +7,8 @@ import yaml
 
 import csv
 
+from panphon.feature_systems import validate_feature_names
+
 
 class Segment(object):
     """Class modeling phonological segment."""
@@ -114,11 +116,24 @@ def read_ipa_bases(ipa_bases):
     return segments
 
 
-def parse_dia_defs(dia_defs):
+def parse_dia_defs(dia_defs, names=None):
+    """Read diacritic and combination definitions from a YAML file.
+
+    Args:
+        dia_defs (str): path to the YAML file
+        names (list or None): if given, the feature names that the
+                              conditions and content of diacritics may use
+
+    Returns:
+        tuple: dict of `Diacritic`s by name and list of `Combination`s
+    """
     with open(dia_defs, "r", encoding="utf-8") as f:
         defs = yaml.load(f.read(), Loader=yaml.FullLoader)
     diacritics = {}
     for dia in defs["diacritics"]:
+        if names is not None:
+            used = [*dia["content"], *(k for c in dia["conditions"] for k in c)]
+            validate_feature_names(used, names, f"Diacritic '{dia['name']}'")
         if "exclude" in dia:
             exclude = dia["exclude"]
         else:
@@ -132,11 +147,26 @@ def parse_dia_defs(dia_defs):
     return diacritics, combinations
 
 
-def sort_all_segments(sort_order, all_segments):
+def sort_all_segments(sort_order, all_segments, names=None):
+    """Sort segments by the features listed in a YAML sort-order file.
+
+    Args:
+        sort_order (str): path to the YAML file
+        all_segments (iterable): `Segment`s to sort
+        names (list or None): if given, the feature names that the sort
+                              order may use
+
+    Returns:
+        list: the sorted segments
+    """
     all_segments_list = list(all_segments)
     with open(sort_order, "r", encoding="utf-8") as f:
-        field_order = reversed(yaml.load(f.read(), Loader=yaml.FullLoader))
-    for field in field_order:
+        field_order = yaml.load(f.read(), Loader=yaml.FullLoader)
+    if names is not None:
+        validate_feature_names(
+            (field["name"] for field in field_order), names, f"Sort order {sort_order}"
+        )
+    for field in reversed(field_order):
         all_segments_list.sort(
             key=lambda seg: seg.features[field["name"]], reverse=field["reverse"]
         )
@@ -150,7 +180,7 @@ def write_ipa_all(ipa_bases, ipa_all, all_segments, sort_order):
     with open(ipa_all, "w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
-        all_segments_list = sort_all_segments(sort_order, all_segments)
+        all_segments_list = sort_all_segments(sort_order, all_segments, fieldnames[1:])
         for segment in all_segments_list:
             fields = copy.copy(segment.features)
             fields["ipa"] = segment.form
@@ -159,7 +189,7 @@ def write_ipa_all(ipa_bases, ipa_all, all_segments, sort_order):
 
 def main(ipa_bases, ipa_all, dia_defs, sort_order):
     segments = read_ipa_bases(ipa_bases)
-    diacritics, combinations = parse_dia_defs(dia_defs)
+    diacritics, combinations = parse_dia_defs(dia_defs, list(segments[0].features))
     all_segments = set(segments)
     for diacritic in diacritics.values():
         for segment in segments:

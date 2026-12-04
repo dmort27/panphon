@@ -183,9 +183,53 @@ True
 True
 >>> ft.word_fts(u'swit')[1] >= {'cor': 1}
 False
+>>> ft.word_to_vector_list(u'sauɹ', numeric=False)
+[['-', '-', '+', '+', '-', '-', '-', '+', '-', '-', '-', '+', '+', '-', '-', '-', '-', '-', '-', '-', '0', '-', '0', '0'], ['+', '+', '-', '+', '-', '-', '-', '0', '+', '-', '-', '0', '-', '0', '-', '-', '+', '-', '-', '-', '+', '-', '0', '0'], ['+', '+', '-', '+', '-', '-', '-', '0', '+', '-', '-', '0', '-', '0', '+', '+', '-', '+', '+', '-', '+', '-', '0', '0'], ['-', '+', '-', '+', '-', '-', '-', '0', '+', '-', '-', '+', '+', '-', '-', '+', '-', '+', '+', '-', '0', '-', '0', '0']]
 ```
 
-Feature values are integers: `+` is `1`, `-` is `-1` and `0` (unspecified) is `0`.
+## Feature Systems
+
+PanPhon can represent segments with more than one phonological feature system. The system is chosen with the optional `system` argument of `FeatureTable` (and of `panphon._panphon.FeatureTable` and `panphon.distance.Distance`):
+
+| `system` | Features | Data | License |
+| --- | --- | --- | --- |
+| `"panphon"` (default) | PanPhon's features, based on Chomsky & Halle (1968) and Odden (see [below](#ipa-character-databases-ipa_basescsv-and-ipa_allcsv)) | `ipa_all.csv`, distributed with PanPhon | MIT |
+| `"phoible"` | The features of [PHOIBLE 2.0](https://phoible.org/) (see [below](#phoible-features)) | downloaded on first use | CC BY-SA 3.0 |
+
+```python
+>>> import panphon, panphon.distance
+>>> ft = panphon.FeatureTable(system="phoible")
+>>> ft.names[:5]
+['tone', 'stress', 'syllabic', 'short', 'long']
+>>> dst = panphon.distance.Distance(system="phoible")
+```
+
+Because PHOIBLE is licensed under CC BY-SA, it cannot be distributed with PanPhon. The first time `system="phoible"` is used, PanPhon downloads the PHOIBLE 2.0.1 CLDF release from [Zenodo](https://zenodo.org/records/2677911), converts its `parameters.csv` to the structure of `ipa_all.csv`, and saves the result as `panphon/data/phoible_ipa_all.csv`. After that, the saved file is used and no network access is needed. The conversion:
+
+* drops segments written as alternatives (e.g. `n̪|n`) and segments with unspecified (`N`) feature values;
+* reduces contour values of complex segments (e.g. `-,+` for *high* in a diphthong) to `0` unless all their parts agree; and
+* normalizes segments to Unicode NFD, as for `ipa_all.csv`.
+
+**If you use PHOIBLE in published research, please cite it.** PanPhon issues a `panphon.feature_systems.CitationReminder` warning with the citation whenever PHOIBLE data are loaded (you can silence it with `warnings.filterwarnings("ignore", category=CitationReminder)`):
+
+```
+@book{phoible,
+  address   = {Jena},
+  editor    = {Steven Moran and Daniel McCloy},
+  publisher = {Max Planck Institute for the Science of Human History},
+  title     = {PHOIBLE 2.0},
+  url       = {https://phoible.org/},
+  year      = {2019}
+}
+```
+
+Each feature system has its own feature weights for weighted distances (`feature_weights.csv` for `panphon`, `phoible_feature_weights.csv` for `phoible`). Weights are matched to features by name. The PHOIBLE weights are currently uniform (all 1). The number and order of features always follow the columns of the system's segment table.
+
+Some functionality is defined in terms of PanPhon's own features and so is available only with `system="panphon"`: `PermissiveFeatureTable` (and `feature_model="permissive"`), `Sonority`, and Dolgopolsky-class methods such as `Distance.dolgo_prime_distance`.
+
+Other feature systems can be added by registering a `panphon.feature_systems.FeatureSystem` with `register_feature_system`, or by passing a `FeatureSystem` instance directly as `system`.
+
+## Summary of Functionality
 
 ### Segments, words, and validation
 
@@ -529,8 +573,8 @@ The IPA Character Table is a CSV file in which the first column contains an IPA 
 * **velaric**: velaric airstream mechanism (click)
 * **tense**: tense
 * **long**: long
-* **hitone**: high tone
-* **hireg**: high register
+* **hitone**: high tone (for tone letters; Yip-style tone feature)
+* **hireg**: high register (for tone letters; Yip-style register feature)
 
 Inspiration for the data in these tables is drawn primarily from two sources: the data files for [HsSPE](https://github.com/dmort27/HsSPE) and Bruce Hayes's [feature spreadsheet](http://www.linguistics.ucla.edu/people/hayes/IP/#features). It has since been re-rationalized based on evidence from a wide range of sources. As such, any special relationship to these prior inspirations has been eliminated.
 
@@ -574,6 +618,49 @@ There is no feature that separates central vowels from front or back ones, so ce
 * central rounded vowels (`ʉ ɵ ɞ`) are `-back` and share feature vectors with front rounded vowels (`ʉ`/`y`, `ɵ`/`ø`, `ɞ`/`œ`).
 
 When a vector shared by several segments is decoded (`FeatureTable.vector_list_to_word`, `panphonvec.decode`), the segment ranked highest in `canonical_phonemes.csv` is returned (so `ɐ` decodes to `ʌ`, `ʉ` to `y`). To change which symbol is preferred, reorder that file.
+### PHOIBLE Features
+
+With `system="phoible"`, segments are described with the 37 features of [PHOIBLE 2.0](https://phoible.org/parameters), coded as +, -, or 0 (see [Feature Systems](#feature-systems) for how the data are obtained and converted):
+
+* **tone**: tone (the segment is a tone)
+* **stress**: stress
+* **syllabic**: syllabic
+* **short**: short (extra-short)
+* **long**: long
+* **consonantal**: consonantal
+* **sonorant**: sonorant
+* **continuant**: continuant
+* **delayedRelease**: delayed release
+* **approximant**: approximant
+* **tap**: tap
+* **trill**: trill
+* **nasal**: nasal
+* **lateral**: lateral
+* **labial**: labial
+* **round**: round
+* **labiodental**: labiodental
+* **coronal**: coronal
+* **anterior**: anterior
+* **distributed**: distributed
+* **strident**: strident
+* **dorsal**: dorsal
+* **high**: high
+* **low**: low
+* **front**: front
+* **back**: back
+* **tense**: tense
+* **retractedTongueRoot**: retracted tongue root
+* **advancedTongueRoot**: advanced tongue root
+* **periodicGlottalSource**: periodic glottal source (voicing)
+* **epilaryngealSource**: epilaryngeal source
+* **spreadGlottis**: spread glottis
+* **constrictedGlottis**: constricted glottis
+* **fortis**: fortis
+* **raisedLarynxEjective**: raised larynx (ejective)
+* **loweredLarynxImplosive**: lowered larynx (implosive)
+* **click**: click
+
+See Moran & McCloy (2019) and the [PHOIBLE documentation](https://phoible.org/conventions) for the definitions of these features.
 
 ### PHOIBLE Features
 
