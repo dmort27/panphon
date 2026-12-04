@@ -9,6 +9,7 @@ import pandas as pd
 import yaml
 
 from . import _panphon, xsampa
+from .weights import read_feature_weights
 
 
 def flip(s):
@@ -55,7 +56,7 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
                 self.bases, self.prefix_dias, self.postfix_dias
             )
         self.xsampa = xsampa.XSampa()
-        self.weights = self._read_weights()
+        self.weights = read_feature_weights(self.names)
 
     def _read_ipa_bases(
         self, fn: str
@@ -98,18 +99,6 @@ class PermissiveFeatureTable(_panphon.FeatureTable):
 
     def _build_seg_regex(self):
         return self.seg_regex
-
-    def _read_weights(
-            self,
-            filename=os.path.join(
-                "data", "feature_weights.csv")):
-        path = files("panphon").joinpath(filename)
-        with path.open(encoding='utf-8') as f:
-            df = pd.read_csv(f)
-
-        # Weights are in first row
-        weights = df.iloc[0].astype(float).tolist()
-        return weights
 
     def fts(self, segment):
         """Return features corresponding to segment as list of (value,

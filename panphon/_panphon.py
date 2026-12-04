@@ -11,6 +11,7 @@ import pandas as pd
 import regex as re
 
 from . import xsampa
+from .weights import read_feature_weights
 
 # logging.basicConfig(level=logging.DEBUG)
 
@@ -140,7 +141,7 @@ class FeatureTable(object):
         filename = filenames[feature_set]
         self.segments, self.seg_dict, self.names = self._read_table(filename)
         self.seg_seq = {seg[0]: i for (i, seg) in enumerate(self.segments)}
-        self.weights = self._read_weights()
+        self.weights = read_feature_weights(self.names)
         self.seg_regex = self._build_seg_regex()
         self.longest_seg = max([len(x) for x in self.seg_dict.keys()])
         self.xsampa = xsampa.XSampa()
@@ -180,14 +181,6 @@ class FeatureTable(object):
         seg_dict: dict[str, list[tuple[str, str]]] = dict(segments)
 
         return list(zip(ipa, specs))[1:], seg_dict, names
-
-    def _read_weights(self, filename: str = os.path.join(
-            'data', 'feature_weights.csv')
-    ) -> List[float]:
-        with files('panphon').joinpath(filename).open(encoding='utf-8') as f:
-            df = pd.read_csv(f)
-        weights = df.iloc[0].astype(float).tolist()
-        return weights
 
     def _build_seg_regex(self) -> re.Pattern:
         # Build a regex that will match individual segments in a string.

@@ -88,6 +88,32 @@ class TestWeightedFeatureEditDist(unittest.TestCase):
                 self.assertEqual(table.fts('i').weighted_distance(table.fts(target)),
                                  expected)
 
+    def test_every_feature_has_a_positive_weight(self):
+        for model in ['segment', 'strict', 'permissive']:
+            table = distance.Distance(feature_model=model).fm
+            with self.subTest(model=model):
+                self.assertEqual(len(table.weights), len(table.names))
+                self.assertTrue(all(w > 0 for w in table.weights))
+
+    def test_tone_features_have_small_weights(self):
+        table = self.dist.fm
+        weights = dict(zip(table.names, table.weights))
+        for name in ['hitone', 'hireg']:
+            with self.subTest(feature=name):
+                self.assertGreater(weights[name], 0)
+                self.assertLess(weights[name], min(
+                    w for n, w in weights.items() if n not in ('hitone', 'hireg')))
+
+    def test_tone_differences_have_cost(self):
+        for model in ['segment', 'strict', 'permissive']:
+            dist = distance.Distance(feature_model=model)
+            with self.subTest(model=model):
+                self.assertGreater(
+                    dist.weighted_feature_edit_distance('ta˥', 'ta˩'), 0)
+                self.assertGreater(
+                    dist.weighted_feature_edit_distance('ta˥', 'ta˩'),
+                    dist.weighted_feature_edit_distance('ta˥', 'ta˦'))
+
 
 class TestHammingFeatureEditDistanceDivMaxlen(unittest.TestCase):
     def setUp(self):

@@ -15,6 +15,7 @@ import regex as re
 
 from . import xsampa
 from .segment import Segment
+from .weights import read_feature_weights
 
 feature_sets = {
     "spe+": (
@@ -84,9 +85,8 @@ class FeatureTable(object):
 
     def __init__(self, feature_set: str = "spe+"):
         bases_fn, weights_fn = feature_sets[feature_set]
-        self.weights = self._read_weights(weights_fn)
-        self.segments, self.seg_dict, self.names = self._read_bases(
-            bases_fn, self.weights
+        self.segments, self.seg_dict, self.names, self.weights = self._read_bases(
+            bases_fn, weights_fn
         )
         self.seg_regex = self._build_seg_regex()
         self.seg_trie = self._build_seg_trie()
@@ -103,11 +103,12 @@ class FeatureTable(object):
         return unicodedata.normalize("NFD", data)
 
     def _read_bases(
-        self, fn: str, weights
+        self, fn: str, weights_fn: str
     ) -> tuple[
         list[tuple[str, Segment]],
         dict[str, Segment],
         list[str],
+        list[float],
     ]:
         # Define the specification to integer mapping
         spec_to_int = {"+": 1, "0": 0, "-": -1}
@@ -122,6 +123,7 @@ class FeatureTable(object):
         # Compute a list of feature names and convert the corresponding
         # specifications to integers
         feature_names = list(df.columns[1:])
+        weights = read_feature_weights(feature_names, weights_fn)
         df[feature_names] = df[feature_names].map(lambda x: spec_to_int[x])
         # Create the segments list
         segments = [
@@ -132,13 +134,7 @@ class FeatureTable(object):
         # Convert to dictionary
         seg_dict = dict(segments)
 
-        return segments, seg_dict, feature_names
-
-    def _read_weights(self, weights_fn: str) -> list[float]:
-        with files("panphon").joinpath(weights_fn).open(encoding="utf-8") as f:
-            df = pd.read_csv(f)
-        weights = df.iloc[0].astype(float).tolist()
-        return weights
+        return segments, seg_dict, feature_names, weights
 
     def _build_seg_regex(self) -> re.Pattern:
         segs = sorted(self.seg_dict.keys(), key=lambda x: len(x), reverse=True)
