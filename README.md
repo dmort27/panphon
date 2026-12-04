@@ -1,5 +1,13 @@
 # PanPhon
 
+PanPhon is a database of segments in the International Phonetic Alphabet (IPA) and their equivalents in terms of (articulatory) phonological features, together with a Python library for working with it. With PanPhon you can:
+
+* look up the **feature vector** of an IPA segment or word ([`FeatureTable`](#looking-up-features-featuretable));
+* compute the **feature error rate** (and phoneme error rate) between hypotheses and references ([quick start](#quick-start-computing-feature-error-rate));
+* compute **feature-based edit distances** between IPA strings ([`Distance`](#distance-measures-panphondistance));
+* **match natural classes and feature patterns** against segments and words;
+* **tokenize** IPA strings and **validate** IPA text.
+
 ## Citing PanPhon
 
 If you use PanPhon in research, please cite the [following paper](https://www.aclweb.org/anthology/C/C16/C16-1328.pdf):
@@ -24,43 +32,126 @@ Or in BibTeX:
 }
 ```
 
-This package constitutes a database of segments in the International Phonetic Alphabet (IPA) and their equivalents in terms of (articulatory) phonological features. They include both data files and the tool `generate_ipa_all.py`, which allows the application of rules for diacritics and modifiers to collections of IPA characters, data files, and configuration/rule files and well as the tool `validate_ipa.py`, which checks Unicode IPA text from STDIN for well-formedness.
+## Contents
 
-## Python API for Accessing Phonological Features of IPA Segments
+* [Installation](#installation)
+* [Quick start: computing feature error rate](#quick-start-computing-feature-error-rate)
+* [Looking up features: `FeatureTable`](#looking-up-features-featuretable)
+  * [Segments, words, and validation](#segments-words-and-validation)
+  * [Converting words to feature arrays](#converting-words-to-feature-arrays)
+  * [Natural classes and pattern matching](#natural-classes-and-pattern-matching)
+* [The `Segment` class](#the-segment-class)
+* [Distance measures: `panphon.distance`](#distance-measures-panphondistance)
+* [Other tools](#other-tools)
+* [Command-line tools](#command-line-tools)
+* [The feature system and data files](#the-feature-system-and-data-files)
+* [Configuration and rule files](#configuration-and-rule-files)
+* [Testing](#testing)
+* [License](#license)
 
-The `FeatureTable` class in the `panphon` module provides a straightforward API that allows users and developers to access the segment-feature relationships encoded in the IPA database consisting of the files `panphon/data/ipa_bases.csv` and `diacritic_definitions.yml`.
+## Installation
 
-Note that a new API using faster, more rational, data structures (see the `Segment` class in `panphon.segment`) has been introduced. The old API is still available in the module `_panphon`.
+PanPhon requires Python 3.10 or later. Install it from PyPI (its dependencies are installed automatically):
+
+```bash
+$ pip install panphon
+```
+
+To work on the code, install from a clone of the repository instead:
+
+```bash
+$ git clone https://github.com/dmort27/panphon.git
+$ cd panphon
+$ pip install -e .
+```
+
+## Quick start: computing feature error rate
+
+The most common use of PanPhon is computing the **feature error rate** (FER) between a list of hypotheses (for example, the output of a grapheme-to-phoneme or speech recognition system) and a list of references, both written in IPA. Where phoneme error rate (PER) counts every mismatched segment as a full error, FER charges only for the articulatory features in which the segments differ, so `b` for `p` is a much smaller error than `a` for `p`.
+
+```python
+>>> import panphon.distance
+>>> dst = panphon.distance.Distance()
+>>> hyp = ["bat", "dɔk"]    # hypotheses (e.g. system output)
+>>> ref = ["pat", "dɔɡ"]    # references (e.g. gold standard)
+>>> round(dst.feature_error_rate(hyp, ref), 4)
+0.0139
+>>> round(dst.phoneme_error_rate(hyp, ref), 4)
+0.3333
+```
+
+In this example both pairs differ by a single substitution (`b`/`p` and `k`/`ɡ`), and in each case the two segments differ only in the feature `voi` (voicing). Under PER each of the two substitutions is a whole error, so the error rate is 2/6. Under FER each costs one feature out of 24 (1/24), so the error rate is (2/24)/6.
+
+How the number is computed:
+
+* `feature_error_rate(hyp, ref)` takes two parallel lists of IPA strings. The `i`th hypothesis is compared with the `i`th reference, so the lists should have the same length.
+* The cost of each pair is its [feature edit distance](#distance-measures-panphondistance), the minimum cost of editing the hypothesis into the reference. A substitution costs the fraction of features that differ; a feature that is unspecified (`0`) in one segment and specified in the other counts half as much as a `+`/`-` difference. Inserting or deleting a segment costs nearly 1 (a little less for segments with unspecified features).
+* The costs are summed over all pairs and divided by the **total number of segments in the references**, so FER is a corpus-level (micro-averaged) rate. To get the rate for a single pair, pass one-item lists: `dst.feature_error_rate([h], [r])`.
+* If either list is empty, the result is `0.0`.
+
+If you want the raw distance for a single pair rather than a rate, use `feature_edit_distance`:
+
+```python
+>>> round(dst.feature_edit_distance("bat", "pat"), 4)    # one feature of 24
+0.0417
+>>> round(dst.feature_edit_distance("pa", "pat"), 3)     # insertion of a whole segment
+0.896
+```
+
+A few things to keep in mind when evaluating real data:
+
+* **Segmentation follows the IPA.** PanPhon divides strings into segments that include their diacritics (`tʰ` and `t͡ʃ` are one segment each; `ɑʊ` is two). Tone letters (`˥ ˧ ˩`) are segments too, and count in the denominator.
+* **Unknown characters are skipped.** Characters that are not part of a known IPA segment (spaces, punctuation, a stray `?`) are silently dropped, from the hypotheses and the references alike. Check your data with `FeatureTable().validate_word(word)`, which returns `False` if a word contains anything that is not a valid segment (see [below](#segments-words-and-validation)).
+* **Some segments share feature vectors.** For example, central vowels are deliberately given the same features as neighboring front or back vowels (see [Central vowels](#central-vowels)), so substituting `ʉ` for `y` costs nothing.
+* **Input must be IPA** for `feature_error_rate`. Other distance functions (such as `feature_edit_distance`) accept X-SAMPA if you pass `xsampa=True`.
+
+## Looking up features: `FeatureTable`
+
+The `FeatureTable` class provides a straightforward API for accessing the segment-feature relationships encoded in the IPA database (`panphon/data/ipa_all.csv`, which is generated from `ipa_bases.csv` and `diacritic_definitions.yml`; see [Data files](#the-feature-system-and-data-files)). It is the foundation of the rest of the library.
+
+Note that this API uses faster, more rational, data structures (see the [`Segment` class](#the-segment-class)). The old API is still available in the module `_panphon`.
 
 ```python
 >>> import panphon
 >>> ft = panphon.FeatureTable()
->>> ft.word_fts(u'swit')
-[<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, 0back, -round, -velaric, 0tense, -long]>, <Segment [-syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, -ant, -cor, 0distr, +lab, +hi, -lo, +back, +round, -velaric, 0tense, -long]>, <Segment [+syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, 0ant, -cor, 0distr, -lab, +hi, -lo, -back, -round, -velaric, +tense, -long]>, <Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, 0back, -round, -velaric, 0tense, -long]>]
+>>> ft.names    # the features, in the order used in vectors
+['syl', 'son', 'cons', 'cont', 'delrel', 'lat', 'nas', 'strid', 'voi', 'sg', 'cg', 'ant', 'cor', 'distr', 'lab', 'hi', 'lo', 'back', 'round', 'velaric', 'tense', 'long', 'hitone', 'hireg']
+>>> ft.fts('ʃ')    # features of a single segment (a Segment object)
+<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, +strid, -voi, -sg, -cg, -ant, +cor, +distr, -lab, -hi, -lo, -back, -round, -velaric, 0tense, -long, 0hitone, 0hireg]>
+>>> ft.word_fts(u'swit')    # features of each segment in a word
+[<Segment [-syl, -son, +cons, +cont, -delrel, -lat, -nas, +strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, 0back, -round, -velaric, 0tense, -long, 0hitone, 0hireg]>, <Segment [-syl, +son, -cons, +cont, -delrel, -lat, -nas, 0strid, +voi, -sg, -cg, -ant, -cor, 0distr, +lab, +hi, -lo, +back, +round, -velaric, 0tense, -long, 0hitone, 0hireg]>, <Segment [+syl, +son, -cons, +cont, 0delrel, -lat, -nas, 0strid, +voi, -sg, -cg, 0ant, -cor, 0distr, -lab, +hi, -lo, -back, -round, -velaric, +tense, -long, 0hitone, 0hireg]>, <Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, +ant, +cor, -distr, -lab, -hi, -lo, 0back, -round, -velaric, 0tense, -long, 0hitone, 0hireg]>]
 >>> ft.word_fts(u'swit')[0].match({'cor': 1})
 True
 >>> ft.word_fts(u'swit')[0] >= {'cor': 1}
 True
 >>> ft.word_fts(u'swit')[1] >= {'cor': 1}
 False
->>> ft.word_to_vector_list(u'sauɹ', numeric=False)
-[[u'-', u'-', u'+', u'+', u'-', u'-', u'-', u'0', u'-', u'-', u'-', u'+', u'+', u'-', u'-', u'-', u'-', u'-', u'-', u'-', u'0', u'-'], [u'+', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'0', u'-', u'0', u'-', u'-', u'+', u'+', u'-', u'-', u'+', u'-'], [u'+', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'0', u'-', u'0', u'+', u'+', u'-', u'+', u'+', u'-', u'+', u'-'], [u'-', u'+', u'-', u'+', u'-', u'-', u'-', u'0', u'+', u'-', u'-', u'+', u'+', u'-', u'-', u'+', u'-', u'+', u'+', u'-', u'0', u'-']]
 ```
 
-## Summary of Functionality
+Feature values are integers: `+` is `1`, `-` is `-1` and `0` (unspecified) is `0`.
 
-### Operations on feature sets and segments
+### Segments, words, and validation
 
-The `FeatureTable` class includes a broad range of operations on features and segments (consonants and vowels).
+```python
+>>> ft.ipa_segs('tʰɑʊ˧˥')    # divide a word into segments
+['tʰ', 'ɑ', 'ʊ', '˧', '˥']
+>>> ft.seg_known('ʃ'), ft.seg_known('Q')    # is this a segment in the database?
+(True, False)
+>>> ft.validate_word('pɑt'), ft.validate_word('pɑt?')    # is every character part of a valid segment?
+(True, False)
+>>> ft.filter_string('pɑt?')    # remove everything that is not a valid segment
+'pɑt'
+>>> ft.filter_segs(['p', 'Q', 'a'])
+['p', 'a']
+```
+
+`ipa_segs`, `word_fts`, and the vector functions below silently skip characters that are not part of a known segment, and `ft.fts('Q')` for an unknown segment returns a segment with every feature set to `0`. Use `validate_word` if you need to know whether your data is clean. All of these methods take a `normalize` argument (default `True`) that Unicode-normalizes the input (NFD) first.
 
 ### Converting words to feature arrays
 
-The `panphon` class includes the function word2array which takes a list of feature names (as a list of strings) and a panphon word (from FeatureTable().word_fts()) and returns a NumPy array where each row corresponds to a segment in the word and each column corresponds to one of the specified features. Basic usage is illustrated in the following example:
-
+The method `word_array` takes a list of feature names and a word and returns a NumPy array in which each row corresponds to a segment in the word and each column to one of the specified features:
 
 ```python
->>> import panphon
->>> ft=panphon.FeatureTable()
 >>> ft.word_array(['syl', 'son', 'cont'], u'sɑlti')
 array([[-1, -1,  1],
        [ 1,  1,  1],
@@ -69,15 +160,78 @@ array([[-1, -1,  1],
        [ 1,  1,  1]])
 ```
 
+To get complete feature vectors, use `word_to_vector_list`. It returns one vector per segment, as strings (`'+'`, `'-'`, `'0'`) or, with `numeric=True`, as integers. It can also take X-SAMPA input (`xsampa=True`):
 
-### Segment manipulations
+```python
+>>> ft.word_to_vector_list(u'sɑ', numeric=False)
+[['-', '-', '+', '+', '-', '-', '-', '+', '-', '-', '-', '+', '+', '-', '-', '-', '-', '0', '-', '-', '0', '-', '0', '0'], ['+', '+', '-', '+', '0', '-', '-', '0', '+', '-', '-', '0', '-', '0', '-', '-', '+', '+', '-', '-', '+', '-', '0', '0']]
+>>> ft.word_to_vector_list(u'sɑ', numeric=True)
+[[-1, -1, 1, 1, -1, -1, -1, 1, -1, -1, -1, 1, 1, -1, -1, -1, -1, 0, -1, -1, 0, -1, 0, 0], [1, 1, -1, 1, 0, -1, -1, 0, 1, -1, -1, 0, -1, 0, -1, -1, 1, 1, -1, -1, 1, -1, 0, 0]]
+>>> ft.word_to_vector_list('sA', numeric=True, xsampa=True) == ft.word_to_vector_list(u'sɑ', numeric=True)
+True
+```
 
-The `Segment` class, defined in the `panphon.segment` module, is used to represent analyzed segments in the new `panphon.FeatureTable` class (code found in `panphon.featuretable`). It provides performance advantages over the old list-of-tuples representation, is more Pythonic, and provides additional functionality.
+`vector_list_to_word` goes the other way. If a vector does not correspond to any segment, it raises a `ValueError`, unless you pass `fuzzy_search=True`, in which case the closest segment is returned. When several segments share a feature vector, the one ranked highest in `panphon/data/canonical_phonemes.csv` is returned.
 
-#### Construction
+```python
+>>> ft.vector_list_to_word(ft.word_to_vector_list(u'sɑlti', numeric=True))
+'salti'
+```
+
+Note that `ɑ` came back as `a`: the two have identical feature vectors in PanPhon, and `a` is preferred.
+
+`bag_of_features` returns a single vector of counts, one for each feature-value pair (`+syl`, `0syl`, `-syl`, ...), which is a convenient fixed-length representation of a word:
+
+```python
+>>> ft.bag_of_features(u'sɑlti').shape
+(72,)
+```
+
+### Natural classes and pattern matching
+
+The `FeatureTable` includes operations on sets of segments (such as phoneme inventories) and feature specifications, and it also allows matching of fixed-width, feature-based patterns. Feature specifications are dictionaries from feature names to values.
+
+```python
+>>> ft.fts_intersection(['p', 't', 'k'])    # features shared by all of the segments
+<Segment [-syl, -son, +cons, -cont, -delrel, -lat, -nas, 0strid, -voi, -sg, -cg, -lo, -round, -velaric, 0tense, -long, 0hitone, 0hireg]>
+>>> ft.fts_match_all({'son': -1}, ['p', 't', 'k'])    # do all of them match?
+True
+>>> ft.fts_match_any({'son': 1}, ['p', 't', 'a'])    # does any of them match?
+True
+>>> ft.fts_count({'son': -1}, ['p', 't', 'a'])    # how many of them match?
+2
+>>> ft.fts_contrast({'ant': 1, 'cor': -1}, 'voi', ['p', 'b', 't', 'd'])    # do labials contrast in voicing?
+True
+>>> 'p' in ft.all_segs_matching_fts({'voi': -1, 'cont': -1, 'lab': 1})    # which segments match a feature mask?
+True
+```
+
+(`all_segs_matching_fts` searches the whole table, so its results also include segments with diacritics, such as `pʰ`.)
+
+Fixed-width patterns are lists of feature dictionaries, one per segment. `match_pattern` returns the matching segments, or `None`:
+
+```python
+>>> ft.match_pattern([{'son': -1}, {'syl': 1}], 'ta') is not None
+True
+>>> ft.match_pattern([{'son': -1}, {'syl': 1}], 'ts') is None
+True
+```
+
+Patterns can also be written as feature strings and compiled into regular expressions over IPA strings:
+
+```python
+>>> pat = ft.compile_regex_from_str('[-son -cont][+son +cont]')    # a stop followed by a sonorant continuant
+>>> bool(pat.match('pj')), bool(pat.match('ts'))
+(True, False)
+```
+
+## The `Segment` class
+
+The `Segment` class, defined in the `panphon.segment` module, is used to represent analyzed segments in the `panphon.FeatureTable` class (code found in `panphon.featuretable`). It provides performance advantages over the old list-of-tuples representation, is more Pythonic, and provides additional functionality.
+
+### Construction
 
 There are two main ways to construct a `Segment` object:
-
 
 ```python
 >>> from panphon.segment import Segment
@@ -87,12 +241,11 @@ There are two main ways to construct a `Segment` object:
 <Segment [-syl, -son, +cont]>
 ```
 
-In both cases, the first argument passed to the constructor is a list of feature names. This specifies what features a segment has as well as their canonical ordering (used, for example, when a feature vector for a segment is returned as a list). The second argument is a dictionary of feature name-feature value pairs. The feature values are integers from the set {-1, 0 1} (equivalent to {-, 0, +}). This dictionary can be omitted if the keyword argument `ftstr` is included. This string is scanned for sequences of (-|0|+)(\w+), which are interpreted as name-value (really value-name) pairs.
+In both cases, the first argument passed to the constructor is a list of feature names. This specifies what features a segment has as well as their canonical ordering (used, for example, when a feature vector for a segment is returned as a list). The second argument is a dictionary of feature name-feature value pairs. The feature values are integers from the set {-1, 0, 1} (equivalent to {-, 0, +}). This dictionary can be omitted if the keyword argument `ftstr` is included. This string is scanned for sequences of (-|0|+)(\w+), which are interpreted as name-value (really value-name) pairs.
 
-#### Basic querying and updating
+### Basic querying and updating
 
 `Segment` objects implement a dictionary-like interface for manipulating key-value pairs:
-
 
 ```python
 >>> a = Segment(['syl', 'son', 'cont'], {'syl': -1, 'son': -1, 'cont': 1})
@@ -108,11 +261,9 @@ In both cases, the first argument passed to the constructor is a list of feature
 <Segment [-syl, -son, -cont]>
 ```
 
+### Set operations
 
-#### Set operations
-
-The `match` method asks whether the `Segment` object on which it is called has a superset of the features contained in the dictionary passed to it as an argument. The >= operator is an alias for the `match` method:
-
+The `match` method asks whether the `Segment` object on which it is called has a superset of the features contained in the dictionary passed to it as an argument. The `>=` operator is an alias for the `match` method:
 
 ```python
 >>> a = Segment(['syl', 'son', 'cont'], {'syl': -1, 'son': -1, 'cont': 1})
@@ -126,9 +277,7 @@ True
 False
 ```
 
-
-The `intersection` method asks which features the `Segment` object on which it is called and the dictionary or `Segment` object that is passed to it as an argument share. The & operator is an alias for the `intersection` method:
-
+The `intersection` method asks which features the `Segment` object on which it is called and the dictionary or `Segment` object that is passed to it as an argument share. The `&` operator is an alias for the `intersection` method:
 
 ```python
 >>> a = Segment(['syl', 'son', 'cont'], {'syl': -1, 'son': -1, 'cont': 1})
@@ -138,36 +287,33 @@ The `intersection` method asks which features the `Segment` object on which it i
 <Segment [-syl]>
 ```
 
+### Vector representations
 
-#### Vector representations
-
-`Segment` objects can return their vector representations, either as a list of integers or as a list of strings, using the `numeric` and `string` methods:
-
+`Segment` objects can return their vector representations, either as a list of integers or as a list of strings, using the `numeric` and `strings` methods:
 
 ```python
 >>> a = Segment(['syl', 'son', 'cont'], {'syl': -1, 'son': -1, 'cont': 1})
 >>> a.numeric()
 [-1, -1, 1]
 >>> a.strings()
-[u'-', u'-', u'+']
+['-', '-', '+']
 ```
 
+### Comparing segments
 
-### Fixed-width pattern matching
+`Segment` objects can also be compared with each other directly: `hamming_distance` counts the features in which two segments differ, `differing_specs` names them, and the `norm_`-prefixed variants (such as `norm_hamming_distance`) are normalized by the length of the vector. There are also `distance` and `weighted_distance` methods (and normalized versions) that use the absolute difference between feature values, optionally weighted by the feature weights described [below](#distance-measures-panphondistance).
 
-The `FeatureTable` classes also allows matching of fixed-width, feature-based patterns.
+```python
+>>> p, b = ft.fts('p'), ft.fts('b')
+>>> p.hamming_distance(b)
+1
+>>> p.differing_specs(b)
+['voi']
+```
 
-### Sonority calculations
+## Distance measures: `panphon.distance`
 
-The `Sonority` class has methods for computing sonority scores for segments.
-
-### Feature edit distance
-
-The `Distance` class includes methods for calculating edit distance, both in which the cost of substitutions is based upon Hamming distance between the feature vectors and in which the cost of substitutions are based upon edit weights for individual features.
-
-## The `panphon.distance` Module
-
-This module includes the ```Distance``` class, which includes various methods for computing the distance between Unicode IPA strings, including convenience methods (really "inconvenience methods") for computing Levenshtein distance, but--more importantly--methods for computing similarity metrics related to articulatory features. The methods include the following:
+The `panphon.distance` module includes the `Distance` class, which includes various methods for computing the distance between Unicode IPA strings, including convenience methods (really "inconvenience methods") for computing Levenshtein distance, but--more importantly--methods for computing similarity metrics related to articulatory features. In these methods the cost of a substitution is based upon the Hamming distance between the feature vectors or upon edit weights for individual features. In addition to the [feature error rate](#quick-start-computing-feature-error-rate) functions, the methods include the following:
 
 `panphon.distance.Distance` .**levenshtein_distance**
 
@@ -175,7 +321,7 @@ A Python implementation of Levenshtein's string edit distance.
 
 `panphon.distance.Distance` .**fast_levenshtein_distance**
 
-A C implementation of Levenshtein's string edit distance. Unsurprisingly, must faster than the former.
+A C implementation of Levenshtein's string edit distance. Unsurprisingly, much faster than the former.
 
 `panphon.distance.Distance` .**dolgo_prime_distance**
 
@@ -183,16 +329,25 @@ Fast Levenshtein distance after collapsing segments into an enhanced version of 
 
 `panphon.distance.Distance` .**feature_edit_distance**
 
-Edit distance where each feature-edit has cost 1/22. Edits from unspecified to specified cost 1/44.
+Edit distance where each feature-edit has cost 1/*n*, where *n* is the number of features (24). Edits from unspecified to specified cost 1/2*n*. Insertions and deletions cost 1, less 1/2*n* for each unspecified feature of the segment. This is the distance used by `feature_error_rate`.
 
 `panphon.distance.Distance` .**hamming_feature_edit_distance**
 
-Edit distance where each feature-edit has cost 1/22. Edits from unspecified to specified also cost 1/22. Insertions and substitutions each cost 1.
+Edit distance where each feature-edit has cost 1/*n*. Edits from unspecified to specified also cost 1/*n*. Insertions and deletions each cost 1.
+
+`panphon.distance.Distance` .**partial_hamming_feature_edit_distance**
+
+Edit distance where each feature-edit has cost 1/*n* and edits from unspecified to specified cost 1/2*n*, as in `feature_edit_distance`, but where insertions and deletions each cost 1, as in `hamming_feature_edit_distance`.
 
 `panphon.distance.Distance` .**weighted_feature_edit_distance**
 
-Edit distance where costs of feature edits are differently weighted depending on their class and subjective variability. All of these methods have the same interface and patterns of usage, demonstrated below:
+Edit distance where costs of feature edits are differently weighted depending on their class and subjective variability. The weights are read from `panphon/data/feature_weights.csv` (one weight per feature, in the order of `FeatureTable.names`) and are available as `Distance().fm.weights`.
 
+`panphon.distance.Distance` .**phoneme_error_rate** and **feature_error_rate**
+
+Corpus-level error rates over parallel lists of hypotheses and references, as described in the [quick start](#quick-start-computing-feature-error-rate).
+
+All of the distance methods have the same interface and patterns of usage, demonstrated below:
 
 ```python
 >>> import panphon.distance
@@ -203,8 +358,64 @@ Edit distance where costs of feature edits are differently weighted depending on
 1
 ```
 
+Most of them also come in several variants, named by suffix or prefix:
 
-## Scripts
+* **`_div_maxlen`** (for example `feature_edit_distance_div_maxlen`): the distance divided by the length (in segments) of the longer of the two strings, so that it is comparable across words of different lengths.
+* **`jt_`** (for example `jt_feature_edit_distance`): the same measure, but insertions and deletions cost only 1/4 as much.
+* **`xsampa=True`**: the strings are in X-SAMPA rather than IPA (available for the feature-based methods).
+
+```python
+>>> round(dst.feature_edit_distance_div_maxlen('bat', 'pat'), 4)
+0.0139
+>>> round(dst.feature_edit_distance('pA', 'bA', xsampa=True), 4)
+0.0417
+```
+
+The `Distance` constructor takes an optional `feature_set` (default `'spe+'`) and `feature_model` (`'segment'`, the default, `'strict'`, or `'permissive'`).
+
+## Other tools
+
+* **Sonority.** The `Sonority` class (in `panphon.sonority`) has methods for computing sonority scores for segments, on a scale from 1 (voiceless stops) to 9 (non-high vowels).
+
+* **Feature vectors as NumPy arrays.** The module `panphon.panphonvec` encodes IPA strings as NumPy arrays of feature vectors, directly from `ipa_bases.csv` and the diacritic rules, and decodes them back into IPA.
+
+* **Tokenizing IPA.** The `Tokenizer` class (in `panphon.tokenizer`) splits an IPA string into a list of segments, skipping anything that is not IPA.
+
+* **X-SAMPA.** The `XSampa` class (in `panphon.xsampa`) converts X-SAMPA strings to IPA.
+
+```python
+>>> from panphon.sonority import Sonority
+>>> son = Sonority()
+>>> [son.sonority(seg) for seg in ['a', 'p', 'n', 's', 'l']]
+[9, 1, 5, 3, 6]
+>>> import panphon.panphonvec as pv
+>>> vectors = pv.encode('tʃa')
+>>> vectors.shape    # a row of 24 feature values for each segment
+(3, 24)
+>>> pv.decode(vectors)
+'tʃa'
+>>> from panphon.tokenizer import Tokenizer
+>>> Tokenizer().tokenize('tʰɑʊ˧˥pu')
+['tʰ', 'ɑ', 'ʊ', '˧', '˥', 'p', 'u']
+>>> from panphon.xsampa import XSampa
+>>> XSampa().convert('tS_hA')
+'t͡ʃʰɑ'
+```
+
+## Command-line tools
+
+### The `validate_ipa` script
+
+Checks Unicode IPA text from STDIN for well-formedness. For each position in the input that is not part of a valid segment, it prints a message to STDERR:
+
+```bash
+$ printf 'pʰa\nta?\n' | validate_ipa
+IPA not valid at position 2 in "ta?".
+```
+
+### The `align_wordlists` script
+
+Aligns two lists of "cognates" (CSV files of pairs of gloss and word) using a specified distance metric (`-d`: `hamming`, `weighted`, `levenshtein`, or `dogol-leven`; the default is `hamming`) and reports the result of the alignment. The `levenshtein` option requires the `python-Levenshtein` package, which is not installed with PanPhon.
 
 ### The `generate_ipa_all.py` Script
 
@@ -216,17 +427,15 @@ This small Python program allows the user to apply sets of rules, defined in YAM
 
 To generate a segment features file (```ipa_all.csv```), use the following **in the panphon data directory**:
 
-
 ```bash
 $ generate_ipa_all.py ipa_bases.csv -d diacritic_definitions.yml -s sort_order.yml ipa_all.csv
 ```
 
-
 Note that this will overwrite your existing ```ipa_all.csv``` file, which is often what you want.
 
-## Data Files
+## The feature system and data files
 
-This package also includes multiple data files. The most important of these is ipa_bases.csv, a CSV table of IPA characters with definitions in terms of phonological features. From it, and the `diacritics_definitions.yml` file, the comprehensive `ipa_all.csv` is generated.
+This package also includes multiple data files. The most important of these is `ipa_bases.csv`, a CSV table of IPA characters with definitions in terms of phonological features. From it, and the `diacritic_definitions.yml` file, the comprehensive `ipa_all.csv` (the table that `FeatureTable` reads) is generated. Besides the tools above, the package includes the data files and the configuration and rule files described in this section and the next.
 
 ### IPA Character Databases: `ipa_bases.csv` and `ipa_all.csv`
 
@@ -254,8 +463,10 @@ The IPA Character Table is a CSV file in which the first column contains an IPA 
 * **velaric**: velaric airstream mechanism (click)
 * **tense**: tense
 * **long**: long
+* **hitone**: high tone
+* **hireg**: high register
 
-Inspiration for the data in these tables is drawn primarily from two sources: the data files for [HsSPE](https://github.com/dmort27/HsSPE) and Bruce Hayes's [feature spreadsheet](http://www.linguistics.ucla.edu/people/hayes/IP/#features). It has since be re-rationalizeds based on evidence from a wide range of sources. As such, any special relationship to these prior inspirations has been eliminated.
+Inspiration for the data in these tables is drawn primarily from two sources: the data files for [HsSPE](https://github.com/dmort27/HsSPE) and Bruce Hayes's [feature spreadsheet](http://www.linguistics.ucla.edu/people/hayes/IP/#features). It has since been re-rationalized based on evidence from a wide range of sources. As such, any special relationship to these prior inspirations has been eliminated.
 
 The IPA Character Table `ipa_bases.csv` is intended to contain all of the unmodified segmental symbols in IPA, as well as all common affricates and dually-articulated segments. It is meant to be augmented by the rule-driven application of diacritics and modifiers.
 
@@ -311,7 +522,7 @@ The file `sort_order.yml` controls the ordering of segments in the output of the
 
 The order of the features determines the priority of sorting.
 
-The file `sort_order_schema_.yml` is a [Kwalify](http://www.kuwata-lab.com/kwalify/) schema that defines a syntactically valid sort order file.
+The file `sort_order_schema.yml` is a [Kwalify](http://www.kuwata-lab.com/kwalify/) schema that defines a syntactically valid sort order file.
 
 ### Diacritic and Modifier Rules: diacritic_definitions.yml
 
@@ -323,7 +534,7 @@ The key **diacritics** points to a list of rules for applying diacritics/modifie
 
 * **marker.** The Unicode diacritic or modifier.
 * **name.** The name of the series derived from applying the diacritic or modifier.
-* **postion.** The position of the diacritic relative to the base (pre or post).
+* **position.** The position of the diacritic relative to the base (pre or post).
 * **conditions.** A list of conditions, each of them consisting of an associative array of feature specifications, under which the diacritic or modifier will be applied to a base.
 * **exclude.** A sequence of segments to be excluded from the application of the diacritic/modifier even if they match the conditions.
 * **content.** The feature specifications that will be set if the diacritic or modifier is applied, given as a map of feature specifications.
@@ -337,3 +548,15 @@ The key **combinations** likewise points to a list of rules for combining the ru
   **diacritics** that are to be combined.
 
 The file `diacritic_definitions_schema.yml` is a [Kwalify](http://www.kuwata-lab.com/kwalify/) schema that defines a syntactically valid diacritics definition file.
+
+## Testing
+
+The tests are in `panphon/test`. Run them from the root of the repository with:
+
+```bash
+$ python -m unittest discover -s panphon/test
+```
+
+## License
+
+PanPhon is released under the MIT license; see `LICENSE.txt`.
