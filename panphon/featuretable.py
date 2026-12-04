@@ -654,28 +654,31 @@ class FeatureTable(object):
             best_match_index = mid
 
         if best_match_index is not None:
-            # Check neighboring rows within the range of +-5
+            segment_key = self.sorted_segments.segment_key
             best_match = segment_list[best_match_index]
-            for offset in range(-9, 10):
-                neighbor_index = best_match_index + offset
-                if 0 <= neighbor_index < len(segment_list):
-                    neighbor_segment = segment_list[neighbor_index]
-                    if not self._compare_vectors(
-                        self.sorted_segments.segment_key(neighbor_segment), target
-                    ):
-                        # Prefer shorter segments, or if same length, prefer canonical forms
-                        neighbor_len = len(neighbor_segment[0])
-                        best_len = len(best_match[0])
-                        if neighbor_len < best_len:
-                            best_match = neighbor_segment
-                        elif neighbor_len == best_len:
-                            # If same length, prefer the more highly ranked
-                            # canonical phoneme (e.g. e over ɘ)
-                            unranked = len(self.canonical_rank)
-                            if self.canonical_rank.get(
-                                neighbor_segment[0], unranked
-                            ) < self.canonical_rank.get(best_match[0], unranked):
-                                best_match = neighbor_segment
+            if not self._compare_vectors(segment_key(best_match), target):
+                # Several segments can share a feature vector (e.g. ɤ and ʌ, or
+                # a vowel and its advanced/retracted variants). They are
+                # contiguous in the sorted list, so examine the whole block and
+                # prefer the shortest segment, then the most highly ranked
+                # canonical phoneme.
+                first = last = best_match_index
+                while first > 0 and not self._compare_vectors(
+                    segment_key(segment_list[first - 1]), target
+                ):
+                    first -= 1
+                while last + 1 < len(segment_list) and not self._compare_vectors(
+                    segment_key(segment_list[last + 1]), target
+                ):
+                    last += 1
+                unranked = len(self.canonical_rank)
+                best_match = min(
+                    segment_list[first : last + 1],
+                    key=lambda seg: (
+                        len(seg[0]),
+                        self.canonical_rank.get(seg[0], unranked),
+                    ),
+                )
             return best_match[0]
 
         return None

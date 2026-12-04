@@ -277,7 +277,16 @@ The features `ant` and `back` jointly encode the place of the primary oral const
 
 #### Specification of `delrel`
 
-Delayed release is only meaningful for stops and affricates, so `delrel` is `0` on all vowels (`[+syl +son]`). The `Syllabic` diacritic (`◌̩`) likewise sets `delrel` to `0`, so syllabic consonants (`n̩`, `l̩`, ...) follow the same rule. Note that the vowel pairs `ɑ`/`a`, `ɘ`/`e`, `ɤ`/`o`, `ɵ`/`ø` and `ʉ`/`u` differ in no other feature, so they now have identical feature vectors; when decoding a vector the more common symbol (by its rank in `canonical_phonemes.csv`) is returned.
+Delayed release is only meaningful for stops and affricates, so `delrel` is `0` on all vowels (`[+syl +son]`). The `Syllabic` diacritic (`◌̩`) likewise sets `delrel` to `0`, so syllabic consonants (`n̩`, `l̩`, ...) follow the same rule.
+
+#### Central vowels
+
+There is no feature that separates central vowels from front or back ones, so central vowels deliberately *collide* with their neighbors:
+
+* central unrounded vowels (`ɨ ə ɘ ɜ ɐ`) are `+back` and share feature vectors with back unrounded vowels (`ɨ`/`ɯ`, `ɘ`/`ɤ`/`ɐ`/`ʌ`);
+* central rounded vowels (`ʉ ɵ ɞ`) are `-back` and share feature vectors with front rounded vowels (`ʉ`/`y`, `ɵ`/`ø`, `ɞ`/`œ`).
+
+When a vector shared by several segments is decoded (`FeatureTable.vector_list_to_word`, `panphonvec.decode`), the segment ranked highest in `canonical_phonemes.csv` is returned (so `ɐ` decodes to `ʌ`, `ʉ` to `y`). To change which symbol is preferred, reorder that file.
 
 ## Configuration and Rule Files
 

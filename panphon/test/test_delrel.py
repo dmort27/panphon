@@ -5,8 +5,7 @@ import unittest
 from importlib.resources import files
 from typing import Dict, List
 
-from panphon import FeatureTable, panphonvec
-from panphon.canonical import read_canonical_ranks
+from panphon import panphonvec
 
 Row = Dict[str, str]
 
@@ -53,20 +52,6 @@ class TestVowelDelrel(unittest.TestCase):
             self.assertEqual(
                 panphonvec.decode(panphonvec.encode(ipa)), ipa, ipa
             )
-
-    def test_vowels_that_differed_only_in_delrel_prefer_common_symbol(self) -> None:
-        # ɑ/a, ɘ/e, ɤ/o, ɵ/ø and ʉ/u were distinguished only by [delrel]. They
-        # now share feature vectors; the more common symbol is used to decode.
-        ft = FeatureTable()
-        for ipa in ("a", "e", "o", "ø", "u"):
-            self.assertEqual(panphonvec.decode(panphonvec.encode(ipa)), ipa, ipa)
-            vectors = ft.word_to_vector_list(ipa, numeric=True)
-            self.assertEqual(ft.vector_list_to_word(vectors), ipa, ipa)
-
-    def test_canonical_ranks(self) -> None:
-        ranks = read_canonical_ranks()
-        for common, rare in (("a", "ɑ"), ("e", "ɘ"), ("o", "ɤ"), ("u", "ʉ")):
-            self.assertLess(ranks[common], ranks[rare])
 
 
 if __name__ == "__main__":
