@@ -16,8 +16,8 @@ from panphon import FeatureTable, panphonvec
 Row = Dict[str, str]
 
 PLUS = "s z s̪ z̪ ʃ ʒ ʂ ʐ ɕ ʑ f v χ ʁ t͡s d͡z t͡ʃ d͡ʒ t͡ɕ d͡ʑ p͡f b͡v q͡χ ɢ͡ʁ".split()
-MINUS = "ɸ β θ ð ç ʝ x ɣ ħ ʕ h ɦ ʍ ɬ ɮ p͡ɸ b͡β c͡ç ɟ͡ʝ k͡x ɡ͡ɣ t͡ɬ".split()
-ZERO = "p t k q ʔ b d ɡ m n ŋ ɱ ɾ r ɹ l j w ʋ ʘ ǃ i a ə u".split()
+MINUS = "ɸ β θ ð ç ʝ x ɣ ħ ʕ ɬ ɮ p͡ɸ b͡β c͡ç ɟ͡ʝ k͡x ɡ͡ɣ t͡ɬ".split()
+ZERO = "p t k q ʔ b d ɡ m n ŋ ɱ ɾ r ɹ l j w ʋ h ɦ ʍ ʘ ǃ i a ə u".split()
 
 
 def nfd(s: str) -> str:
@@ -39,7 +39,8 @@ def read_table(name: str) -> Dict[str, Row]:
 
 
 def is_obstruent_continuant_or_affricate(row: Row) -> bool:
-    """Whether a base row is a fricative or affricate (excluding h, ɦ, ʍ)."""
+    """Whether a base row is a fricative or affricate. (h, ɦ and ʍ are
+    [+son] approximants in PanPhon and are not included.)"""
     return (
         row["syl"] == "-"
         and row["son"] == "-"
@@ -83,9 +84,9 @@ class TestStridentApis(unittest.TestCase):
         idx = ft.names.index("strid")
         for ipa in ("s", "ʃ", "f", "χ"):
             self.assertEqual(ft.fts(ipa).numeric()[idx], 1, ipa)
-        for ipa in ("θ", "x", "h"):
+        for ipa in ("θ", "x", "ɬ"):
             self.assertEqual(ft.fts(ipa).numeric()[idx], -1, ipa)
-        for ipa in ("t", "m", "a"):
+        for ipa in ("t", "m", "a", "h", "ɦ", "ʍ"):
             self.assertEqual(ft.fts(ipa).numeric()[idx], 0, ipa)
 
     def test_panphonvec(self) -> None:

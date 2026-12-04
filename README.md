@@ -283,9 +283,9 @@ Delayed release is only meaningful for stops and affricates, so `delrel` is `0` 
 
 `strid` is only specified on fricatives and affricates:
 
-* `+strid`: alveolar (including dental sibilants `s̪ z̪`), post-alveolar (including retroflex and alveolo-palatal sibilants, and `ɧ`), labiodental and uvular fricatives and affricates (e.g. `s z ʃ ʒ ʂ ɕ f v χ ʁ t͡s t͡ʃ d͡ʑ p͡f q͡χ`).
-* `-strid`: all other fricatives and affricates (e.g. `ɸ β θ ð ç ʝ x ɣ ħ ʕ h ɦ ʍ`, the lateral fricatives `ɬ ɮ`, and affricates such as `p͡ɸ k͡x c͡ç t͡ɬ`).
-* `0strid`: all other segments (stops, nasals, approximants, trills, taps, clicks, vowels, tones).
+* `+strid`: alveolar (including dental sibilants `s̪ z̪`), post-alveolar (including retroflex `ʂ ʐ ʈ͡ʂ ɖ͡ʐ`, alveolo-palatal sibilants, and `ɧ`), labiodental and uvular fricatives and affricates (e.g. `s z ʃ ʒ ʂ ɕ f v χ ʁ t͡s t͡ʃ d͡ʑ p͡f q͡χ`).
+* `-strid`: all other fricatives and affricates (e.g. `ɸ β θ ð ç ʝ x ɣ ħ ʕ`, the lateral fricatives `ɬ ɮ`, and affricates such as `p͡ɸ k͡x c͡ç t͡ɬ`).
+* `0strid`: all other segments (stops, nasals, approximants including `h ɦ ʍ`, trills, taps, clicks, vowels, tones).
 
 Diacritics do not change `strid`, so, for example, `sʼ`, `ʃʰ` and `s̩` are `+strid` and `tʰ` is `0strid`.
 
