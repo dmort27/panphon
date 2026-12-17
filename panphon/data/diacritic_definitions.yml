@@ -35,6 +35,15 @@ diacritics:
     content:
       sg: "+"
 
+  - marker: ͈ # extIPA "strong articulation"; used e.g. for Korean fortis (tense) obstruents: k͈ t͈ p͈ s͈
+    name: Fortis
+    position: post
+    conditions:
+      - son: "-"
+        tense: "0"
+    content:
+      tense: "+"
+
   # Backness modifications
 
   - marker: ̟
